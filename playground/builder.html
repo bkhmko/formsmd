@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Form Studio — Visual Form Builder</title>
+		<link rel="stylesheet" href="/dist/css/formsmd.min.css" />
+		<link rel="stylesheet" href="/playground/builder.css" />
+		<script src="/dist/js/composer.bundle.min.js"></script>
+		<script src="/dist/js/formsmd.bundle.min.js"></script>
+	</head>
+	<body>
+		<div class="studio-shell">
+			<!-- Top toolbar -->
+			<header class="studio-topbar">
+				<div class="topbar-left">
+					<div class="studio-logo" aria-hidden="true">
+						<svg
+							width="18"
+							height="18"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2.2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						>
+							<rect x="3" y="3" width="18" height="18" rx="4" />
+							<line x1="8" y1="9" x2="16" y2="9" />
+							<line x1="8" y1="13" x2="13" y2="13" />
+							<line x1="8" y1="17" x2="11" y2="17" />
+						</svg>
+					</div>
+					<input
+						type="text"
+						id="form-title-input"
+						class="topbar-title-input"
+						aria-label="Form title"
+						placeholder="Untitled Form"
+					/>
+					<select
+						id="preset-select"
+						class="topbar-select"
+						aria-label="Load starter template"
+					>
+						<option value="">Templates…</option>
+						<option value="lead">Lead Capture</option>
+						<option value="feedback">Customer Feedback (NPS)</option>
+						<option value="quiz">Interactive Quiz + Scoring</option>
+						<option value="event">Event RSVP + Scheduling</option>
+						<option value="blank">Blank Form</option>
+					</select>
+				</div>
+
+				<div class="topbar-center">
+					<div
+						class="segmented-ctrl"
+						role="group"
+						aria-label="Preview viewport"
+					>
+						<button
+							type="button"
+							class="seg-btn is-active"
+							data-device="desktop"
+							aria-pressed="true"
+							title="Desktop preview"
+						>
+							Desktop
+						</button>
+						<button
+							type="button"
+							class="seg-btn"
+							data-device="mobile"
+							aria-pressed="false"
+							title="Mobile 390px preview"
+						>
+							Mobile
+						</button>
+					</div>
+
+					<div class="topbar-widget-group">
+						<span class="topbar-label">Test widget:</span>
+						<button
+							type="button"
+							class="tb-btn tb-btn-ghost"
+							data-test-widget="popup"
+						>
+							Popup
+						</button>
+						<button
+							type="button"
+							class="tb-btn tb-btn-ghost"
+							data-test-widget="slider"
+						>
+							Drawer
+						</button>
+						<button
+							type="button"
+							class="tb-btn tb-btn-ghost"
+							data-test-widget="popover"
+						>
+							Popover
+						</button>
+					</div>
+				</div>
+
+				<div class="topbar-right">
+					<button
+						type="button"
+						id="btn-import"
+						class="tb-btn tb-btn-ghost"
+						title="Import a saved JSON draft"
+					>
+						Import
+					</button>
+					<input
+						type="file"
+						id="import-file-input"
+						accept="application/json,.json"
+						hidden
+					/>
+					<button
+						type="button"
+						id="btn-save-json"
+						class="tb-btn tb-btn-ghost"
+						title="Download form draft as JSON"
+					>
+						Save JSON
+					</button>
+					<a
+						href="/submissions"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="tb-btn tb-btn-ghost"
+						title="View local test submissions"
+					>
+						Submissions ↗
+					</a>
+					<button type="button" id="btn-export" class="tb-btn tb-btn-primary">
+						Export / Embed
+					</button>
+				</div>
+			</header>
+
+			<!-- 3-pane workspace -->
+			<div class="studio-workspace">
+				<!-- Left: Slide outline -->
+				<aside class="studio-sidebar" aria-label="Form slides">
+					<div class="sidebar-header">
+						<span class="sidebar-heading">Content</span>
+						<button
+							type="button"
+							id="btn-add-slide"
+							class="add-slide-btn"
+							title="Add question or screen"
+						>
+							+ Add
+						</button>
+					</div>
+					<div id="slide-list" class="slide-list" role="list"></div>
+					<div class="sidebar-footer">
+						<button
+							type="button"
+							id="btn-open-settings"
+							class="sidebar-settings-btn"
+						>
+							Form Settings &amp; Theme
+						</button>
+					</div>
+				</aside>
+
+				<!-- Center: Live interactive preview -->
+				<main class="studio-canvas" aria-label="Live form preview">
+					<div class="canvas-stage">
+						<div id="preview-frame" class="preview-frame is-desktop">
+							<div id="preview-mount" class="preview-mount"></div>
+						</div>
+					</div>
+					<div class="canvas-statusbar">
+						<span id="status-slide-count">0 slides</span>
+						<span class="status-dot">·</span>
+						<span id="status-sync">Live preview synced</span>
+						<button
+							type="button"
+							id="btn-reset-preview"
+							class="status-link-btn"
+						>
+							Reload preview
+						</button>
+					</div>
+				</main>
+
+				<!-- Right: Slide & Form Settings inspector -->
+				<aside class="studio-inspector" aria-label="Properties inspector">
+					<div class="inspector-tabs" role="tablist">
+						<button
+							type="button"
+							role="tab"
+							id="tab-slide"
+							class="insp-tab is-active"
+							data-insp-tab="slide"
+							aria-selected="true"
+							aria-controls="inspector-body"
+						>
+							Question / Slide
+						</button>
+						<button
+							type="button"
+							role="tab"
+							id="tab-settings"
+							class="insp-tab"
+							data-insp-tab="settings"
+							aria-selected="false"
+							aria-controls="inspector-body"
+						>
+							Settings &amp; Theme
+						</button>
+					</div>
+					<div
+						id="inspector-body"
+						class="inspector-body"
+						role="tabpanel"
+						aria-labelledby="tab-slide"
+					></div>
+				</aside>
+			</div>
+		</div>
+
+		<!-- Add Slide / Question Type Picker Modal -->
+		<div
+			id="add-modal"
+			class="studio-modal"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Add question or screen"
+			hidden
+		>
+			<div class="studio-modal-backdrop" data-close-modal="add-modal"></div>
+			<div class="studio-modal-card studio-modal-wide">
+				<div class="studio-modal-header">
+					<h2>Add question or screen</h2>
+					<input
+						type="search"
+						id="type-search"
+						class="modal-search"
+						placeholder="Search question types…"
+						autocomplete="off"
+					/>
+					<button
+						type="button"
+						class="modal-close-btn"
+						data-close-modal="add-modal"
+						aria-label="Close"
+					>
+						×
+					</button>
+				</div>
+				<div id="type-picker-grid" class="type-picker-grid"></div>
+			</div>
+		</div>
+
+		<!-- Export / Embed Code Modal -->
+		<div
+			id="export-modal"
+			class="studio-modal"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Export and embed code"
+			hidden
+		>
+			<div class="studio-modal-backdrop" data-close-modal="export-modal"></div>
+			<div class="studio-modal-card studio-modal-wide">
+				<div class="studio-modal-header">
+					<h2>Export &amp; Embed</h2>
+					<button
+						type="button"
+						class="modal-close-btn"
+						data-close-modal="export-modal"
+						aria-label="Close"
+					>
+						×
+					</button>
+				</div>
+				<div class="export-controls">
+					<div class="segmented-ctrl" role="tablist">
+						<button
+							type="button"
+							class="seg-btn is-active"
+							data-export-tab="html"
+						>
+							HTML Embed
+						</button>
+						<button type="button" class="seg-btn" data-export-tab="markdown">
+							Markdown Template
+						</button>
+						<button type="button" class="seg-btn" data-export-tab="composer">
+							JS / ESM
+						</button>
+					</div>
+					<div class="export-embed-opts" id="export-embed-opts">
+						<label class="inline-opt">
+							Mode
+							<select id="export-mode">
+								<option value="inline">Inline container</option>
+								<option value="popup">Popup modal</option>
+								<option value="slider">Slide-in drawer</option>
+								<option value="sidetab">Side tab</option>
+								<option value="popover">Floating popover</option>
+							</select>
+						</label>
+						<label class="inline-opt">
+							Isolation
+							<select id="export-isolate">
+								<option value="none">Standard DOM</option>
+								<option value="shadow">Shadow DOM</option>
+								<option value="iframe">Iframe</option>
+							</select>
+						</label>
+					</div>
+				</div>
+				<div class="export-code-wrap">
+					<pre><code id="export-code-output"></code></pre>
+				</div>
+				<div class="studio-modal-footer">
+					<span id="export-hint" class="export-hint"
+						>Self-contained snippet using your fork's dist bundles.</span
+					>
+					<div class="footer-actions">
+						<button
+							type="button"
+							id="btn-download-export"
+							class="tb-btn tb-btn-ghost"
+						>
+							Download file
+						</button>
+						<button
+							type="button"
+							id="btn-copy-export"
+							class="tb-btn tb-btn-primary"
+						>
+							Copy to clipboard
+						</button>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<div
+			id="studio-toast"
+			class="studio-toast"
+			role="status"
+			aria-live="polite"
+			hidden
+		></div>
+
+		<script src="/playground/builder.js"></script>
+	</body>
+</html>

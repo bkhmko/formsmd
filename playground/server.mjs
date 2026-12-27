@@ -67,21 +67,27 @@ const escapeHtml = (s) =>
 
 // Only serve files from these folders, never anything else in the repo.
 const serveStatic = (req, res, urlPath) => {
-	const rel = urlPath === "/" ? "playground/index.html" : urlPath.slice(1);
+	const rel =
+		urlPath === "/"
+			? "playground/index.html"
+			: urlPath === "/builder" || urlPath === "/builder/"
+				? "playground/builder.html"
+				: urlPath.slice(1);
 	const file = path.resolve(repoRoot, rel);
 	const allowed = ["dist", "playground"].some((d) =>
 		file.startsWith(path.join(repoRoot, d) + path.sep),
 	);
+	const ext = path.extname(file);
 	if (
 		!allowed ||
 		file === store ||
+		ext === ".mjs" ||
 		!fs.existsSync(file) ||
 		fs.statSync(file).isDirectory()
 	) {
 		res.writeHead(404).end("Not found");
 		return;
 	}
-	const ext = path.extname(file);
 	const headers = {
 		"Content-Type": types[ext] || "application/octet-stream",
 		"Cache-Control": "no-store",
@@ -193,6 +199,16 @@ http
 			if (req.method === "POST" && url.pathname === "/api/submit")
 				return await handleSubmit(req, res);
 			if (req.method === "POST" && url.pathname === "/api/clear") {
+				const origin = req.headers.origin || "";
+				const referer = req.headers.referer || "";
+				const isLocalOrigin = (val) =>
+					/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(val);
+				if (
+					(origin && !isLocalOrigin(origin)) ||
+					(!origin && referer && !isLocalOrigin(referer))
+				) {
+					return json(res, 403, { error: "Forbidden origin" });
+				}
 				fs.rmSync(store, { force: true });
 				return json(res, 200, { ok: true });
 			}
