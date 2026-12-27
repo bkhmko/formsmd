@@ -199,3 +199,94 @@ export function createFileField(
 	id: string,
 	localization: string,
 ): string;
+export function createAddressField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createSliderField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createRankingField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createMatrixField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createSignatureField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createMediaField(
+	name: any,
+	mode: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createPaymentField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createSchedulingField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createAIFollowupField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;
+export function createGoogleDriveField(
+	name: any,
+	required: any,
+	parsedAttrs: any,
+	params: any,
+	formDelimiter: any,
+	id: any,
+	localization: any,
+): string;

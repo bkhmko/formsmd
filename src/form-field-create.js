@@ -1,16 +1,28 @@
 "use strict";
 
 const { addReservedClass } = require("./attrs-parse");
-const { isNumeric, unescape } = require("./helpers");
+const { isNumeric, renderNunjucksTemplate, unescape } = require("./helpers");
 const {
 	getPhoneNumberPlaceholder,
 	createCountryCallingCodeOptions,
 } = require("./phone-numbers");
 const { getTranslation } = require("./translations");
+const {
+	createAddressField: _createAddressField,
+	createSliderField: _createSliderField,
+	createRankingField: _createRankingField,
+	createMatrixField: _createMatrixField,
+	createSignatureField: _createSignatureField,
+	createMediaField: _createMediaField,
+	createPaymentField: _createPaymentField,
+	createSchedulingField: _createSchedulingField,
+	createAIFollowupField: _createAIFollowupField,
+	createGoogleDriveField: _createGoogleDriveField,
+} = require("./form-field-extended");
 var nunjucks = require("nunjucks");
 
 const formFieldPattern = new RegExp(
-	/\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(\*)?\s*=\s*(textinput|emailinput|urlinput|telinput|passwordinput|numberinput|selectbox|choiceinput|picturechoice|ratinginput|opinionscale|datetimeinput|dateinput|timeinput|fileinput)\((.*)\)/,
+	/\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(\*)?\s*=\s*(textinput|emailinput|urlinput|telinput|passwordinput|numberinput|selectbox|choiceinput|picturechoice|ratinginput|opinionscale|datetimeinput|dateinput|timeinput|fileinput|addressinput|sliderinput|rankinginput|matrixinput|signatureinput|videoinput|audioinput|paymentinput|schedulinginput|aifollowup|googledrive)\((.*)\)/,
 	"is",
 );
 
@@ -63,7 +75,8 @@ function formFieldSetup(
 		// Validate the shared params and collect the rest
 		if (key === "question" && value) {
 			if (required) {
-				let question = value.split(" ");
+				// Tokenize words without splitting inside HTML tags (e.g. <span data-fmd-bind-x></span>)
+				let question = value.match(/(?:<[^>]+>|\S)+/g) || [value];
 				const questionLastWord = question.pop();
 				question.push(
 					`<span class="fmd-text-nowrap" aria-hidden="true">${questionLastWord}<sup class="fmd-text-accent">*</sup></span><span class="fmd-visually-hidden">${questionLastWord} (${getTranslation(localization, "required")})</span>`,
@@ -332,8 +345,7 @@ function createTextField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(template, {
+	return renderNunjucksTemplate(nunjucks, template, {
 		startTag: startTag,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -463,8 +475,7 @@ function createNumberField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(numberFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, numberFieldTemplate, {
 		startTag: startTag,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -597,8 +608,7 @@ function createSelectField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(selectFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, selectFieldTemplate, {
 		startTag: startTag,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -713,8 +723,8 @@ function createChoiceField(
 		} else if (key === "choices" && value && typeof value === "string") {
 			const choices = [];
 			for (let choice of value.split(",")) {
-				// Skip empty choices
-				choice = unescape(choice.trim());
+				// Skip empty choices; decode escaped commas (%2C)
+				choice = unescape(choice.trim()).replace(/%2C/gi, ",");
 				if (!choice) {
 					continue;
 				}
@@ -745,12 +755,23 @@ function createChoiceField(
 			validParams[key] = choices;
 		} else if (key === "checked" && value && typeof value === "string") {
 			validParams[key] = value.split(",").map(function (item) {
-				return item.trim();
+				return item.trim().replace(/%2C/gi, ",");
 			});
 		} else if (key === "hidelabels" && value) {
 			validParams[key] = value;
 		} else if (key === "hideformtext" && value) {
 			validParams[key] = value;
+		} else if (key === "randomize" && value) {
+			validParams[key] = value;
+		} else if (key === "otheroption" && value) {
+			validParams[key] = typeof value === "string" ? value : "Other";
+		} else if (key === "noneoption" && value) {
+			validParams[key] =
+				typeof value === "string" ? value : "None of the above";
+		} else if (key === "minselections" && isNumeric(value)) {
+			validParams[key] = Math.max(0, Math.round(Number(value)));
+		} else if (key === "maxselections" && isNumeric(value)) {
+			validParams[key] = Math.max(1, Math.round(Number(value)));
 		} else {
 			console.warn(
 				`[FORM-FIELDS] "${name}": "${key} = ${value}" is not a valid parameter`,
@@ -765,6 +786,21 @@ function createChoiceField(
 	} else {
 		validationAttrs += ' data-fmd-type="checkbox"';
 	}
+	if (validParams.randomize) {
+		validationAttrs += " data-fmd-randomize";
+	}
+	if (validParams.otheroption) {
+		validationAttrs += ` data-fmd-other-option="${String(validParams.otheroption).replace(/"/g, "&quot;")}"`;
+	}
+	if (validParams.noneoption) {
+		validationAttrs += ` data-fmd-none-option="${String(validParams.noneoption).replace(/"/g, "&quot;")}"`;
+	}
+	if (validParams.minselections !== undefined) {
+		validationAttrs += ` data-fmd-min-selections="${validParams.minselections}"`;
+	}
+	if (validParams.maxselections !== undefined) {
+		validationAttrs += ` data-fmd-max-selections="${validParams.maxselections}"`;
+	}
 	if (required) {
 		validationAttrs += " data-fmd-required";
 	}
@@ -775,8 +811,7 @@ function createChoiceField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(choiceFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, choiceFieldTemplate, {
 		startTag: `${startTag.slice(0, 9)} ${validationAttrs} ${startTag.slice(9)}`,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -908,8 +943,7 @@ function createRatingField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(ratingFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, ratingFieldTemplate, {
 		startTag: `${startTag.slice(0, 9)} ${validationAttrs} ${startTag.slice(9)}`,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -1054,8 +1088,7 @@ function createOpinionScaleField(
 	}
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(opinionScaleFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, opinionScaleFieldTemplate, {
 		startTag: `${startTag.slice(0, 9)} ${validationAttrs} ${startTag.slice(9)}`,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -1175,8 +1208,7 @@ function createDatetimeField(
 	let validationAttrs = `data-fmd-name="${name}" data-fmd-type="${inputType}"`;
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(datetimeFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, datetimeFieldTemplate, {
 		startTag: `${startTag.slice(0, 4)} ${validationAttrs} ${startTag.slice(4)}`,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -1333,8 +1365,7 @@ function createFileField(
 	let validationAttrs = `data-fmd-name="${name}" data-fmd-type="file" data-fmd-size-limit="${validParams.sizelimit}"`;
 
 	// Use Nunjucks to create the form field
-	nunjucks.configure({ autoescape: false });
-	return nunjucks.renderString(fileFieldTemplate, {
+	return renderNunjucksTemplate(nunjucks, fileFieldTemplate, {
 		startTag: `${startTag.slice(0, 4)} ${validationAttrs} ${startTag.slice(4)}`,
 		name: name,
 		inputId: id !== "" ? `${id}:id_${name}` : `id_${name}`,
@@ -1342,6 +1373,218 @@ function createFileField(
 		validParams: validParams,
 		translations: translations,
 	});
+}
+
+function createAddressField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createAddressField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createSliderField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createSliderField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createRankingField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createRankingField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createMatrixField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createMatrixField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createSignatureField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createSignatureField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createMediaField(
+	name,
+	mode,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createMediaField(
+		name,
+		mode,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createPaymentField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createPaymentField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createSchedulingField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createSchedulingField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createAIFollowupField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createAIFollowupField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
+}
+
+function createGoogleDriveField(
+	name,
+	required,
+	parsedAttrs,
+	params,
+	formDelimiter,
+	id,
+	localization,
+) {
+	return _createGoogleDriveField(
+		name,
+		required,
+		parsedAttrs,
+		params,
+		formDelimiter,
+		id,
+		localization,
+		formFieldSetup,
+	);
 }
 
 exports.formFieldPattern = formFieldPattern;
@@ -1354,3 +1597,13 @@ exports.createRatingField = createRatingField;
 exports.createOpinionScaleField = createOpinionScaleField;
 exports.createDatetimeField = createDatetimeField;
 exports.createFileField = createFileField;
+exports.createAddressField = createAddressField;
+exports.createSliderField = createSliderField;
+exports.createRankingField = createRankingField;
+exports.createMatrixField = createMatrixField;
+exports.createSignatureField = createSignatureField;
+exports.createMediaField = createMediaField;
+exports.createPaymentField = createPaymentField;
+exports.createSchedulingField = createSchedulingField;
+exports.createAIFollowupField = createAIFollowupField;
+exports.createGoogleDriveField = createGoogleDriveField;
