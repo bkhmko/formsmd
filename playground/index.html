@@ -1,0 +1,546 @@
+<!doctype html>
+<html
+	lang="en"
+	class="fmd-root"
+	spellcheck="false"
+	data-fmd-color-scheme-scope="isolate"
+	data-fmd-id="kitchen-sink"
+>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Form playground</title>
+		<link id="fmd-css" rel="stylesheet" href="/dist/css/formsmd.min.css" />
+		<script src="/dist/js/composer.bundle.min.js"></script>
+		<script src="/dist/js/formsmd.bundle.min.js"></script>
+	</head>
+	<body class="fmd-body">
+		<div class="fmd-main">
+			<div class="fmd-main-container">
+				<div class="fmd-loader-container">
+					<div
+						class="fmd-loader-spinner"
+						role="status"
+						aria-label="Loading"
+					></div>
+				</div>
+			</div>
+		</div>
+
+		<script>
+			const settings = {
+				id: "kitchen-sink",
+				title: "Form playground",
+				postUrl: "/api/submit",
+				getUrl: "/api/data", // JSON fetched on load, usable as {{ company }} etc.
+				getFormat: "json",
+				cta: "[Submissions ↗](/submissions)",
+				header: "show",
+				footer: "show",
+				colorSchemeScope: "isolate",
+				colorScheme: "light",
+				restartButton: "show",
+				slideControls: "show",
+				pageProgress: "show",
+				placeholders: "show",
+				autofocus: "all-slides",
+				formsmdBranding: "hide",
+				localization: "en",
+				dir: "ltr",
+				page: "form-slides",
+				metaDescription: "Every field type and option in one form.",
+			};
+			document.documentElement.setAttribute(
+				"data-fmd-color-scheme",
+				settings.colorScheme,
+			);
+
+			const c = new Composer(settings);
+
+			// ============================ START ==============================
+			c.startSlide({ buttonText: "Start" });
+			c.dataBlock({ playgroundVersion: "1.0", maxGuests: 8 });
+			c.h1("Form playground");
+			c.p(
+				"Every field type and option in one interactive conversational form. Loaded from `/api/data`: **{{ company }}** on the **{{ plan }}** plan ({{ seatsLeft }} seats left).",
+			);
+			c.ul([
+				"Press **Enter** to advance, **A–Z** to pick choices, **0–9** for scales, or scroll / use the footer arrows.",
+				"Progress is saved in localStorage. Submissions go to [/submissions](/submissions).",
+			]);
+
+			// ============================ 1. CONSENT ==========================
+			c.slide({ pageProgress: "1/12" });
+			c.choiceInput("consent", {
+				question:
+					"I agree to receive updates about this demo and understand this form only posts to my local server.",
+				choices: ["I agree"],
+				required: true,
+			});
+
+			// ============================ 2. CONTACT ==========================
+			c.slide({ pageProgress: "2/12" });
+			c.h2("Contact Information");
+			c.textInput("firstName", {
+				question: "First name",
+				placeholder: "Jane",
+				required: true,
+				subfield: true,
+				autofocus: true,
+			});
+			c.textInput("lastName", {
+				question: "Last name",
+				placeholder: "Smith",
+				required: true,
+				subfield: true,
+			});
+			c.telInput("phone", {
+				question: "Phone number",
+				country: "US",
+				availableCountries: ["US", "CA", "GB", "DE", "IN", "AU"],
+				required: true,
+				subfield: true,
+			});
+			c.emailInput("email", {
+				question: "Email",
+				placeholder: "name@example.com",
+				required: true,
+				subfield: true,
+			});
+
+			// ============================ 3. DROPDOWN =========================
+			c.slide({ pageProgress: "3/12" });
+			c.selectBox("academicStatus", {
+				question: "Which of the following options best describes your status?",
+				placeholder: "Type or select an option",
+				options: [
+					"Undergraduate Student",
+					"Master's Student",
+					"PhD Student",
+					"Professor",
+					"Faculty",
+					"Postdoctoral Researcher",
+					"Research Scientist",
+					"Teaching Assistant / TA",
+					"Bootcamp Student",
+					"Recent Graduate / Alumni",
+					"Other",
+				],
+				required: true,
+			});
+
+			// ============================ 4. TEXT INPUTS =====================
+			c.slide({ pageProgress: "4/12" });
+			c.textInput("fullName", {
+				question: "What's your display name?",
+				description:
+					"Required, max 60 characters. Live binding updates below as you type.",
+				required: true,
+				placeholder: "Ada Lovelace",
+				maxlength: 60,
+				autofocus: true,
+			});
+			c.p("Hi {$ fullName $}!");
+			c.textInput("bio", {
+				question: "Tell us about yourself",
+				description: "Multiline textarea (Cmd/Ctrl + Enter to submit).",
+				multiline: true,
+				placeholder: "Type your answer here...",
+			});
+			c.urlInput("website", {
+				question: "Website or GitHub",
+				placeholder: "https://github.com/...",
+				subfield: true,
+			});
+			c.passwordInput("password", {
+				question: "Pick a password",
+				description: "At least 8 characters.",
+				pattern: ".{8,}",
+				maxlength: 64,
+				subfield: true,
+			});
+			c.textInput("zip", {
+				question: "US ZIP code",
+				description: "5 digits pattern.",
+				pattern: "[0-9]{5}",
+				placeholder: "94107",
+				subfield: true,
+			});
+			c.textInput("prefilled", {
+				question: "Prefilled value",
+				value: "I was prefilled",
+				fieldSize: "sm",
+				subfield: true,
+			});
+			c.textInput("disabledField", {
+				question: "Disabled field",
+				value: "You can't edit this",
+				disabled: true,
+				subfield: true,
+			});
+
+			// ============================ 5. NUMBERS =========================
+			c.slide({ pageProgress: "5/12" });
+			c.h2("Numbers");
+			c.numberInput("budget", {
+				question: "Monthly budget",
+				description: "Unit before the input, min 0, max 100000, step 50.",
+				unit: "$",
+				min: 0,
+				max: 100000,
+				step: 50,
+				placeholder: "500",
+				subfield: true,
+			});
+			c.numberInput("weight", {
+				question: "Package weight",
+				unitEnd: "kg",
+				min: 0.1,
+				step: 0.1,
+				value: 2.5,
+				subfield: true,
+			});
+			c.numberInput("guests", {
+				question: "Number of guests",
+				description: "Required, 1 to 8.",
+				required: true,
+				min: 1,
+				max: 8,
+				subfield: true,
+			});
+
+			// ============================ 6. SINGLE & MULTI CHOICES ==========
+			c.slide({ pageProgress: "6/12" });
+			c.choiceInput("role", {
+				question: "What's your role?",
+				description:
+					'Single choice with A–D shortcuts. Pick "Other" to reveal a follow-up.',
+				choices: ["Designer", "Engineer", "Founder", "Other"],
+				required: true,
+			});
+			c.textInput("roleOther", {
+				question: "Which other role?",
+				required: true,
+				subfield: true,
+				displayCondition: {
+					dependencies: ["role"],
+					condition: "role == 'Other'",
+				},
+			});
+			c.choiceInput("interests", {
+				question: "Interests",
+				description: "Multiple choice, two pre-checked.",
+				multiple: true,
+				choices: [
+					{ label: "Product updates", value: "updates" },
+					{ label: "Tutorials", value: "tutorials" },
+					{ label: "Events", value: "events" },
+					{ label: "Discounts", value: "discounts" },
+				],
+				checked: ["updates", "tutorials"],
+			});
+			c.choiceInput("size", {
+				question: "T-shirt size",
+				description: "Horizontal layout.",
+				horizontal: true,
+				hideFormText: true,
+				choices: ["XS", "S", "M", "L", "XL"],
+			});
+
+			// ============================ 7. PICTURES ========================
+			c.slide({ pageProgress: "7/12" });
+			c.pictureChoice("destination", {
+				question: "Favorite destination",
+				required: true,
+				choices: [
+					{ label: "Mountains", image: "/playground/img/mountains.svg" },
+					{ label: "Beach", image: "/playground/img/beach.svg" },
+					{ label: "City", image: "/playground/img/city.svg" },
+					{ label: "Forest", image: "/playground/img/forest.svg" },
+				],
+			});
+			c.pictureChoice("pets", {
+				question: "Which pets do you like?",
+				description: "Multiple, supersize, labels hidden, one pre-checked.",
+				multiple: true,
+				supersize: true,
+				hideLabels: true,
+				checked: ["dog"],
+				choices: [
+					{ label: "Cat", value: "cat", image: "/playground/img/cat.svg" },
+					{ label: "Dog", value: "dog", image: "/playground/img/dog.svg" },
+					{ label: "Fish", value: "fish", image: "/playground/img/fish.svg" },
+				],
+			});
+
+			// ============================ 8. RATING (Auto-advances!) =========
+			c.slide({ pageProgress: "8/12" });
+			c.ratingInput("stars", {
+				question: "How would you rate this experience?",
+				description: "Click a star or press 1–5 to auto-advance.",
+				required: true,
+			});
+
+			// ============================ 9. SCALES ==========================
+			c.slide({ pageProgress: "9/12" });
+			c.opinionScale("nps", {
+				question: "How likely are you to recommend us?",
+				description: "Classic NPS, 0–10.",
+				labelStart: "Not likely",
+				labelEnd: "Very likely",
+				required: true,
+			});
+			c.ratingInput("love", {
+				question: "How much do you love it?",
+				description: "10 hearts, labels hidden, preset to 7.",
+				outOf: 10,
+				icon: "heart",
+				hideLabels: true,
+				value: 7,
+			});
+			c.opinionScale("agree", {
+				question: "This form feels smooth and responsive",
+				description: "1–5 scale, preset to 5.",
+				startAt: 1,
+				outOf: 5,
+				labelStart: "Disagree",
+				labelEnd: "Agree",
+				hideLabelEnd: true,
+				value: 5,
+			});
+
+			// ============================ 10. DATES ==========================
+			c.slide({ pageProgress: "10/12" });
+			c.h2("Dates & times");
+			const nowLocal = new Date();
+			const today = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}-${String(nowLocal.getDate()).padStart(2, "0")}`;
+			c.dateInput("startDate", {
+				question: "Start date",
+				description: `Only today (${today}) through the end of 2027.`,
+				min: today,
+				max: "2027-12-31",
+				required: true,
+				subfield: true,
+			});
+			c.timeInput("meetingTime", {
+				question: "Preferred meeting time",
+				description: "09:00 to 17:00.",
+				min: "09:00",
+				max: "17:00",
+				value: "10:30",
+				subfield: true,
+			});
+			c.datetimeInput("deadline", {
+				question: "Deadline (date + time)",
+				min: `${today}T00:00`,
+				subfield: true,
+			});
+
+			// ============================ 11. FILES ==========================
+			c.slide({ pageProgress: "11/12", post: true });
+			c.h2("File uploads");
+			c.p(
+				"_This slide has `post: true`, so answers so far are sent to the server when you click OK._",
+			);
+			c.fileInput("resume", {
+				question: "Upload any file",
+				description: "Up to 5 MB.",
+				sizeLimit: 5,
+				subfield: true,
+			});
+			c.fileInput("avatar", {
+				question: "Upload a profile picture",
+				description:
+					"Images only, up to 2 MB. Shows an existing file you can clear.",
+				imageOnly: true,
+				sizeLimit: 2,
+				currentFile: "/playground/img/cat.svg",
+				subfield: true,
+			});
+
+			// ============================ 12. ADDRESS ========================
+			c.slide({ pageProgress: "55%" });
+			c.addressInput("shippingAddress", {
+				question: "Where should we ship your welcome kit?",
+				description: "Structured multi-field Address block.",
+				defaultCountry: "United States",
+			});
+
+			// ============================ 13. SLIDER =========================
+			c.slide({ pageProgress: "60%" });
+			c.sliderInput("monthlySpend", {
+				question: "What's your ideal monthly software budget?",
+				description: "Draggable range slider with live value badge.",
+				min: 0,
+				max: 500,
+				step: 10,
+				value: 150,
+				unit: "$",
+				labelStart: "$0 / mo",
+				labelEnd: "$500+ / mo",
+			});
+
+			// ============================ 14. RANKING ========================
+			c.slide({ pageProgress: "65%" });
+			c.rankingInput("priorities", {
+				question: "Rank what matters most to you in a form builder",
+				choices: [
+					"Smooth slide animations",
+					"Open-source / self-hostable",
+					"Markdown & developer API",
+					"Zero monthly SaaS fees",
+				],
+			});
+
+			// ============================ 15. MATRIX =========================
+			c.slide({ pageProgress: "70%" });
+			c.matrixInput("satisfaction", {
+				question: "Rate each aspect of this form experience",
+				rows: [
+					"Visual polish",
+					"Animations",
+					"Keyboard shortcuts",
+					"Ease of editing",
+				],
+				columns: ["Poor", "Fair", "Good", "Great", "Love it"],
+			});
+
+			// ============================ 16. SIGNATURE ======================
+			c.slide({ pageProgress: "75%" });
+			c.signatureInput("signature", {
+				question: "Sign below to confirm your responses",
+				description: "Draw with mouse, trackpad, touch, or stylus.",
+				placeholder: "Sign here",
+			});
+
+			// ============================ 17. VIDEO ANSWER ===================
+			c.slide({ pageProgress: "80%" });
+			c.videoInput("videoPitch", {
+				question: "Record a quick video intro",
+				description: "Uses your webcam & microphone (or upload a video file).",
+				maxDuration: 120,
+			});
+
+			// ============================ 18. AUDIO ANSWER ===================
+			c.slide({ pageProgress: "83%" });
+			c.audioInput("voiceNote", {
+				question: "Or leave a quick voice note",
+				description: "Live microphone waveform visualizer + playback.",
+				maxDuration: 60,
+			});
+
+			// ============================ 19. SCHEDULING =====================
+			c.slide({ pageProgress: "86%" });
+			c.schedulingInput("kickoffCall", {
+				question: "Pick a time for a 30-minute kickoff call",
+				description:
+					"Built-in date & slot picker (or pass url: 'https://calendly.com/...' to embed).",
+				duration: 30,
+				slots: ["09:00 AM", "10:30 AM", "01:00 PM", "02:30 PM", "04:00 PM"],
+			});
+
+			// ============================ 20. PAYMENT ========================
+			c.slide({ pageProgress: "89%" });
+			c.paymentInput("deposit", {
+				question: "Reserve your spot",
+				description:
+					"Supports Stripe Payment Links, PayPal checkout URLs, or local test confirmation.",
+				amount: 25,
+				currency: "USD",
+				itemName: "Workshop registration",
+				provider: "stripe",
+			});
+
+			// ============================ 21. AI FOLLOW-UP ===================
+			c.slide({ pageProgress: "92%" });
+			c.aiFollowup("bioFollowup", {
+				question: "Could you elaborate a bit more on your background?",
+				description:
+					"Reads your 'Tell us about yourself' answer and dynamically tailors this question via /api/ai-followup.",
+				sourceField: "bio",
+				endpoint: "/api/ai-followup",
+			});
+
+			// ============================ 22. GOOGLE DRIVE ===================
+			c.slide({ pageProgress: "94%" });
+			c.googleDriveInput("portfolioDoc", {
+				question: "Attach a portfolio or resume from Google Drive",
+				description:
+					"Opens Google Picker when clientId & apiKey are configured, or accepts a Drive/Docs link.",
+			});
+
+			// ============================ 23. LOGIC ==========================
+			c.slide({ pageProgress: "95%" });
+			c.choiceInput("seeJump", {
+				question: "Show the bonus slide?",
+				description: "Press A (Yes) or B (No) — auto-advances with jump logic.",
+				choices: ["Yes", "No"],
+				horizontal: true,
+				required: true,
+			});
+
+			c.slide({ jumpCondition: "seeJump == 'Yes'", pageProgress: "96%" });
+			c.h2("Bonus slide");
+			c.p("You only see this because you picked **Yes**.");
+			c.textInput("bonus", {
+				question: "Any extra feedback?",
+				multiline: true,
+			});
+
+			// ============================ REVIEW =============================
+			c.slide({ pageProgress: "98%" });
+			c.h2("Review & submit");
+			c.div(
+				[
+					"| Field | Your answer |",
+					"| :--- | :--- |",
+					"| Name | {{ firstName }} {{ lastName }} |",
+					"| Email | {{ email }} |",
+					"| Status | {{ academicStatus }} |",
+					"| Role | {{ role }}{% if roleOther %} ({{ roleOther }}){% endif %} |",
+					"| Guests | {{ guests }} of max {{ maxGuests }} |",
+					"| Rating | {{ stars }} stars, NPS {{ nps }} |",
+				].join("\n"),
+				{
+					bind: [
+						"firstName",
+						"lastName",
+						"email",
+						"academicStatus",
+						"role",
+						"roleOther",
+						"guests",
+						"stars",
+						"nps",
+					],
+				},
+			);
+			c.choiceInput("simulateError", {
+				question: "Simulate a server-side error on submit?",
+				description: "Pick Yes to see how server errors render.",
+				choices: ["No", "Yes, show me an error"],
+				checked: ["No"],
+				required: true,
+			});
+
+			// ============================ END ================================
+			c.endSlide({});
+			c.h1("Thanks, {$ firstName $}!");
+			c.p("Your response was saved. [See all submissions →](/submissions)");
+
+			// ------------------------------------------------------------------
+			const formsmd = new Formsmd(c.template, document, {
+				isFullPage: true,
+				colorScheme: settings.colorScheme,
+				postData: { source: "playground" },
+				saveState: true,
+				sendFilesAsBase64: false,
+			});
+			formsmd.onCompletion = (json) => console.log("Completed!", json);
+			formsmd.init();
+
+			window.composer = c;
+			window.formsmd = formsmd;
+		</script>
+	</body>
+</html>

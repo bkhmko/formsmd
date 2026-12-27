@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Interactive Form Features &amp; Embed Widgets Demo</title>
+		<link rel="stylesheet" href="/dist/css/formsmd.min.css" />
+		<script src="/dist/js/composer.bundle.min.js"></script>
+		<script src="/dist/js/formsmd.bundle.min.js"></script>
+		<style>
+			body {
+				margin: 0;
+				padding: 48px 24px 120px;
+				font-family:
+					system-ui,
+					-apple-system,
+					"Segoe UI",
+					Roboto,
+					sans-serif;
+				background: #f3f3f3;
+				color: #111111;
+			}
+			.demo-wrap {
+				max-width: 820px;
+				margin: 0 auto;
+				display: flex;
+				flex-direction: column;
+				gap: 24px;
+			}
+			h1 {
+				margin: 0;
+				font-size: 32px;
+				letter-spacing: -0.6px;
+			}
+			p.lead {
+				margin: 0;
+				font-size: 16px;
+				color: rgba(0, 0, 0, 0.65);
+			}
+			.btn-row {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 10px;
+			}
+			button.demo-btn {
+				height: 42px;
+				padding: 0 16px;
+				font-family: inherit;
+				font-size: 14px;
+				font-weight: 600;
+				color: #ffffff;
+				background: #000000;
+				border: 0;
+				border-radius: 8px;
+				cursor: pointer;
+			}
+			button.demo-btn.secondary {
+				color: #111111;
+				background: rgba(0, 0, 0, 0.07);
+				border: 1px solid rgba(0, 0, 0, 0.14);
+			}
+			.inline-box {
+				height: 600px;
+				border: 1px solid rgba(0, 0, 0, 0.12);
+				border-radius: 16px;
+				overflow: hidden;
+				background: #f3f3f3;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="demo-wrap">
+			<h1>Interactive Form Features &amp; Embed Widgets</h1>
+			<p class="lead">
+				Try the 4 embed widget modes (Popup, Drawer, Side Tab, Popover), form
+				gating (Password / Closed), or test scoring, calculations, dynamic
+				pricing, choice shuffle/Other/None/min-max, phone flags, and multiple
+				conditional endings inline below.
+			</p>
+
+			<div class="btn-row">
+				<button type="button" class="demo-btn" id="open-popup">
+					Open Popup Modal
+				</button>
+				<button type="button" class="demo-btn" id="open-slider">
+					Open Slide-in Drawer
+				</button>
+				<button type="button" class="demo-btn secondary" id="open-password">
+					Password-Gated Popup (pw: demo)
+				</button>
+				<button type="button" class="demo-btn secondary" id="open-closed">
+					Closed Form Popup
+				</button>
+			</div>
+
+			<div id="inline-demo" class="inline-box"></div>
+		</div>
+
+		<script>
+			function buildQuizTemplate() {
+				const c = new Composer({
+					id: "tf-features-demo",
+					title: "Scoring & Features Demo",
+					postUrl: "/api/submit",
+					header: "hide",
+					footer: "show",
+					slideControls: "show",
+					pageProgress: "show",
+					autofocus: "all-slides",
+					formsmdBranding: "hide",
+				});
+
+				c.variables({ score: 0, price: 29 });
+
+				c.startSlide({
+					buttonText: "Start quiz",
+					showTimeEstimate: true,
+					image: "/playground/img/welcome-hero.svg",
+					imageLayout: "stack",
+				});
+				c.h1("Interactive Plan & Quiz Builder");
+				c.p(
+					"Tests scoring, live price calculation, randomized choices with Other & None, phone flags, auto-partial capture, and conditional endings.",
+				);
+
+				c.slide({
+					calculations: [
+						{ target: "score", op: "add", value: 50, when: "plan == 'Pro'" },
+						{ target: "price", op: "set", value: 99, when: "plan == 'Pro'" },
+					],
+				});
+				c.choiceInput("plan", {
+					question: "Which tier fits your team?",
+					choices: ["Starter", "Pro"],
+					required: true,
+				});
+
+				c.slide();
+				c.choiceInput("features", {
+					question: "Pick your top priorities (choices are shuffled)",
+					choices: ["Analytics", "Custom Domain", "Webhooks", "Team Seats"],
+					multiple: true,
+					randomize: true,
+					otherOption: true,
+					noneOption: "None of the above",
+					minSelections: 1,
+					maxSelections: 2,
+					required: true,
+				});
+
+				c.slide();
+				c.telInput("phone", {
+					question: "What's the best phone number to reach you?",
+					country: "US",
+					availableCountries: ["US", "CA", "GB", "DE", "FR", "JP", "AU", "IN"],
+				});
+
+				c.slide();
+				c.paymentInput("checkout", {
+					question: "Your dynamic total is ${$ price $} (Score: {$ score $})",
+					amount: 29,
+					amountVar: "price",
+					currency: "USD",
+					itemName: "Selected Plan",
+				});
+
+				// Conditional Ending 1 (Pro)
+				c.endSlide({
+					jumpCondition: "score >= 50",
+					image: "/playground/img/thanks-hero.svg",
+					imageLayout: "stack",
+				});
+				c.h1("Welcome to Pro! (Score: {$ score $})");
+				c.p("You unlocked the Pro ending based on your score.");
+
+				// Default Ending (Starter)
+				c.endSlide({
+					image: "/playground/img/thanks-hero.svg",
+					imageLayout: "stack",
+				});
+				c.h1("You're all set on Starter! (Score: {$ score $})");
+				c.p("Your response has been recorded.");
+
+				return c.template;
+			}
+
+			const template = buildQuizTemplate();
+
+			// Inline mount with clean padding + autoSavePartial enabled
+			const inlineForm = new Formsmd(
+				template,
+				document.getElementById("inline-demo"),
+				{
+					isFullPage: false,
+					paddingInlineHorizontal: 48,
+					paddingInlineTop: 32,
+					paddingInlineBottom: 32,
+					saveState: false,
+					autoSavePartial: true,
+				},
+			);
+			inlineForm.init();
+
+			// Persistent Side Tab + Floating Popover widgets
+			FormsmdWidget.sidetab(template, {
+				buttonText: "Feedback",
+				position: "right",
+				formOptions: { saveState: false },
+			});
+			FormsmdWidget.popover(template, {
+				position: "right",
+				formOptions: { saveState: false },
+			});
+
+			let activeModal = null;
+			const openModal = (factory) => {
+				if (activeModal) {
+					activeModal.destroy();
+					activeModal = null;
+				}
+				activeModal = factory();
+			};
+
+			document.getElementById("open-popup").addEventListener("click", () => {
+				openModal(() =>
+					FormsmdWidget.popup(template, {
+						autoOpen: true,
+						destroyOnClose: true,
+						formOptions: { saveState: false },
+					}),
+				);
+			});
+
+			document.getElementById("open-slider").addEventListener("click", () => {
+				openModal(() =>
+					FormsmdWidget.slider(template, {
+						autoOpen: true,
+						destroyOnClose: true,
+						position: "right",
+						formOptions: { saveState: false },
+					}),
+				);
+			});
+
+			document.getElementById("open-password").addEventListener("click", () => {
+				openModal(() =>
+					FormsmdWidget.popup(template, {
+						autoOpen: true,
+						destroyOnClose: true,
+						formOptions: {
+							saveState: false,
+							password: "demo",
+							passwordPrompt: "VIP Access Required",
+						},
+					}),
+				);
+			});
+
+			document.getElementById("open-closed").addEventListener("click", () => {
+				openModal(() =>
+					FormsmdWidget.popup(template, {
+						autoOpen: true,
+						destroyOnClose: true,
+						formOptions: {
+							saveState: false,
+							closeAfter: "2020-01-01T00:00:00Z",
+						},
+					}),
+				);
+			});
+		</script>
+	</body>
+</html>

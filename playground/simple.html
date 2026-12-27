@@ -1,0 +1,105 @@
+<!doctype html>
+<html
+	lang="en"
+	class="fmd-root"
+	spellcheck="false"
+	data-fmd-color-scheme="light"
+	data-fmd-color-scheme-toggle="hide"
+	data-fmd-color-scheme-scope="isolate"
+	data-fmd-id="simple-form"
+>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Simple Form</title>
+		<link id="fmd-css" rel="stylesheet" href="/dist/css/formsmd.min.css" />
+		<script src="/dist/js/composer.bundle.min.js"></script>
+		<script src="/dist/js/formsmd.bundle.min.js"></script>
+	</head>
+	<body class="fmd-body">
+		<div class="fmd-main">
+			<div class="fmd-main-container">
+				<div class="fmd-loader-container">
+					<div
+						class="fmd-loader-spinner"
+						role="status"
+						aria-label="Loading"
+					></div>
+				</div>
+			</div>
+		</div>
+
+		<script>
+			// Supported slide image layouts on startSlide, slide, and endSlide:
+			//   "stack" | "float-left" | "float-right" | "split-left" | "split-right" | "wallpaper"
+			// Optional image props: imageAlt, imageFocalPoint (e.g. "50% 35%"), imageBrightness (0–200)
+			const c = new Composer({
+				id: "simple-form",
+				title: "Simple Form",
+				postUrl: "/api/submit",
+				header: "hide",
+				footer: "show",
+				colorScheme: "light",
+				slideControls: "show",
+				pageProgress: "show",
+				autofocus: "all-slides",
+				formsmdBranding: "hide",
+			});
+
+			// Welcome Screen with 50/50 split-right image + time estimate
+			c.startSlide({
+				buttonText: "Start",
+				showTimeEstimate: true,
+				image: "/playground/img/welcome-hero.svg",
+				imageLayout: "split-right",
+				imageAlt: "Welcome cover",
+				imageFocalPoint: "50% 50%",
+			});
+			c.h1("Quick check-in");
+			c.p("Just 3 quick questions — takes under a minute.");
+
+			// 1. Name
+			c.slide();
+			c.textInput("fullName", {
+				question: "What's your name?",
+				placeholder: "Type your answer here...",
+				required: true,
+				autofocus: true,
+			});
+
+			// 2. Date with float-right image
+			c.slide({
+				image: "/playground/img/calendar-float.svg",
+				imageLayout: "float-right",
+				imageAlt: "Calendar illustration",
+			});
+			c.dateInput("date", {
+				question: "Pick a date",
+				required: true,
+			});
+
+			// 3. Yes / No
+			c.slide({ buttonText: "Submit" });
+			c.choiceInput("confirm", {
+				question: "Would you like to confirm?",
+				choices: ["Yes", "No"],
+				required: true,
+			});
+
+			// Ending Screen with stacked image
+			c.endSlide({
+				image: "/playground/img/thanks-hero.svg",
+				imageLayout: "stack",
+				imageAlt: "Confirmation badge",
+			});
+			c.h1("Thanks, {$ fullName $}!");
+			c.p("Your response has been recorded.");
+
+			const form = new Formsmd(c.template, document, {
+				isFullPage: true,
+				saveState: false,
+			});
+			form.init();
+		</script>
+	</body>
+</html>
