@@ -66,6 +66,17 @@
 				overflow: hidden;
 				background: #f3f3f3;
 			}
+			.analytics-log {
+				padding: 12px 14px;
+				font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+				font-size: 12px;
+				color: rgba(0, 0, 0, 0.72);
+				background: rgba(0, 0, 0, 0.04);
+				border: 1px solid rgba(0, 0, 0, 0.09);
+				border-radius: 10px;
+				max-height: 120px;
+				overflow-y: auto;
+			}
 		</style>
 	</head>
 	<body>
@@ -91,9 +102,15 @@
 				<button type="button" class="demo-btn secondary" id="open-closed">
 					Closed Form Popup
 				</button>
+				<button type="button" class="demo-btn secondary" id="open-shadow">
+					Shadow DOM Isolated Popup (Auto-close)
+				</button>
 			</div>
 
 			<div id="inline-demo" class="inline-box"></div>
+			<div id="analytics-log" class="analytics-log">
+				<strong>Analytics Events:</strong> waiting…
+			</div>
 		</div>
 
 		<script>
@@ -108,6 +125,8 @@
 					pageProgress: "show",
 					autofocus: "all-slides",
 					formsmdBranding: "hide",
+					hiddenFields: "utm_source",
+					languageSwitcher: "en, es, fr, de, ar",
 				});
 
 				c.variables({ score: 0, price: 29 });
@@ -120,7 +139,7 @@
 				});
 				c.h1("Interactive Plan & Quiz Builder");
 				c.p(
-					"Tests scoring, live price calculation, randomized choices with Other & None, phone flags, auto-partial capture, and conditional endings.",
+					"Source: {$ utm_source | direct $} · Tests scoring, live price calculation, Question Groups, configurable dates, language switching, analytics hooks, and end-screen extras.",
 				);
 
 				c.slide({
@@ -148,11 +167,29 @@
 					required: true,
 				});
 
-				c.slide();
-				c.telInput("phone", {
-					question: "What's the best phone number to reach you?",
-					country: "US",
-					availableCountries: ["US", "CA", "GB", "DE", "FR", "JP", "AU", "IN"],
+				c.questionGroup("contact", "Contact Details", (gSlide) => {
+					gSlide();
+					c.telInput("phone", {
+						question: "What's the best phone number to reach you?",
+						country: "US",
+						availableCountries: [
+							"US",
+							"CA",
+							"GB",
+							"DE",
+							"FR",
+							"JP",
+							"AU",
+							"IN",
+						],
+					});
+
+					gSlide();
+					c.dateInput("launchDate", {
+						question: "Target launch date? (DD/MM/YYYY + calendar)",
+						format: "DD/MM/YYYY",
+						calendar: true,
+					});
 				});
 
 				c.slide();
@@ -169,6 +206,8 @@
 					jumpCondition: "score >= 50",
 					image: "/playground/img/thanks-hero.svg",
 					imageLayout: "stack",
+					share: true,
+					downloadSummary: true,
 				});
 				c.h1("Welcome to Pro! (Score: {$ score $})");
 				c.p("You unlocked the Pro ending based on your score.");
@@ -177,6 +216,8 @@
 				c.endSlide({
 					image: "/playground/img/thanks-hero.svg",
 					imageLayout: "stack",
+					share: true,
+					downloadSummary: true,
 				});
 				c.h1("You're all set on Starter! (Score: {$ score $})");
 				c.p("Your response has been recorded.");
@@ -186,7 +227,18 @@
 
 			const template = buildQuizTemplate();
 
-			// Inline mount with clean padding + autoSavePartial enabled
+			const logEl = document.getElementById("analytics-log");
+			const logAnalytics = (name, payload) => {
+				const line = document.createElement("div");
+				line.textContent = `[${new Date().toLocaleTimeString()}] ${name}: ${JSON.stringify(payload)}`;
+				if (logEl.textContent.includes("waiting…")) {
+					logEl.innerHTML = "<strong>Analytics Events:</strong>";
+				}
+				logEl.appendChild(line);
+				logEl.scrollTop = logEl.scrollHeight;
+			};
+
+			// Inline mount with clean padding + autoSavePartial + analytics hooks enabled
 			const inlineForm = new Formsmd(
 				template,
 				document.getElementById("inline-demo"),
@@ -197,6 +249,14 @@
 					paddingInlineBottom: 32,
 					saveState: false,
 					autoSavePartial: true,
+					urlPrefill: true,
+					analytics: {
+						onFormStart: (p) => logAnalytics("start", p),
+						onQuestionView: (p) => logAnalytics("question_view", p),
+						onQuestionAnswer: (p) => logAnalytics("question_answer", p),
+						onDropOff: (p) => logAnalytics("dropoff", p),
+						onSubmit: (p) => logAnalytics("submit", p),
+					},
 				},
 			);
 			inlineForm.init();
@@ -265,6 +325,19 @@
 							saveState: false,
 							closeAfter: "2020-01-01T00:00:00Z",
 						},
+					}),
+				);
+			});
+
+			document.getElementById("open-shadow").addEventListener("click", () => {
+				openModal(() =>
+					FormsmdWidget.popup(template, {
+						autoOpen: true,
+						destroyOnClose: true,
+						isolate: "shadow",
+						autoClose: 2500,
+						hidden: { utm_source: "shadow-popup" },
+						formOptions: { saveState: false },
 					}),
 				);
 			});

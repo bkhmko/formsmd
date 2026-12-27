@@ -5575,6 +5575,209 @@
 	}
 }
 
+/* ============================================================================
+ * [ Question Groups, Date Calendar, Language Switcher, End Extras, Captcha,
+ *   Multi-File Progress, Stripe Mount & Isolated Widgets ]
+ * ========================================================================== */
+
+.fmd-root .fmd-group-badge {
+	display: inline-flex;
+	align-items: center;
+	width: fit-content;
+	padding: 3px 10px;
+	margin-bottom: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--fmd-accent);
+	background: rgba(var(--fmd-accent-rgb), 0.1);
+	border-radius: 999px;
+}
+
+.fmd-root .fmd-ui-date-cal-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	align-self: flex-end;
+	width: 38px;
+	height: 38px;
+	margin-right: 8px;
+	padding: 0;
+	color: var(--fmd-color);
+	background: transparent;
+	border: 1px solid rgba(var(--fmd-color-rgb), 0.2);
+	border-radius: 6px;
+	cursor: pointer;
+	transition:
+		background-color 140ms ease,
+		border-color 140ms ease;
+}
+
+.fmd-root .fmd-ui-date-cal-btn:hover {
+	background: rgba(var(--fmd-accent-rgb), 0.08);
+	border-color: var(--fmd-accent);
+}
+
+.fmd-root .fmd-ui-date-cal-btn:focus-visible {
+	outline: 2px solid var(--fmd-accent);
+	outline-offset: 2px;
+}
+
+.fmd-root .fmd-lang-switcher {
+	height: 32px;
+	padding: 0 10px 0 24px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--fmd-color);
+	background-color: var(--fmd-background-color);
+	border: 1px solid rgba(var(--fmd-color-rgb), 0.22);
+	border-radius: 6px;
+	cursor: pointer;
+}
+
+.fmd-root .fmd-lang-switcher:focus-visible {
+	outline: 2px solid var(--fmd-accent);
+	outline-offset: 2px;
+}
+
+.fmd-root .fmd-end-extras {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	margin-top: 20px;
+}
+
+.fmd-root .fmd-end-share-bar {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+}
+
+.fmd-root .fmd-end-action-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 14px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--fmd-color);
+	background: rgba(var(--fmd-color-rgb), 0.05);
+	border: 1px solid rgba(var(--fmd-color-rgb), 0.16);
+	border-radius: 6px;
+	text-decoration: none;
+	cursor: pointer;
+	transition:
+		background-color 140ms ease,
+		border-color 140ms ease;
+}
+
+.fmd-root .fmd-end-action-btn:hover {
+	background: rgba(var(--fmd-accent-rgb), 0.1);
+	border-color: var(--fmd-accent);
+}
+
+.fmd-root .fmd-captcha-slot {
+	margin-top: 12px;
+	margin-bottom: 4px;
+}
+
+.fmd-root .fmd-file-multi-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+	text-align: right;
+}
+
+.fmd-root .fmd-file-multi-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 10px;
+	font-size: 13px;
+	background: rgba(var(--fmd-color-rgb), 0.04);
+	border-radius: 6px;
+}
+
+.fmd-root .fmd-file-multi-size {
+	opacity: 0.65;
+	font-size: 12px;
+}
+
+.fmd-root .fmd-file-upload-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+	margin-top: 12px;
+}
+
+.fmd-root .fmd-file-upload-bar-track {
+	display: block;
+	width: 100%;
+	height: 6px;
+	background: rgba(var(--fmd-color-rgb), 0.12);
+	border-radius: 999px;
+	overflow: hidden;
+}
+
+.fmd-root .fmd-file-upload-bar-fill {
+	display: block;
+	height: 100%;
+	background: var(--fmd-accent);
+	border-radius: 999px;
+	transition: width 160ms ease;
+}
+
+.fmd-root .fmd-file-upload-pct {
+	font-size: 12px;
+	font-weight: 500;
+	opacity: 0.78;
+}
+
+.fmd-root .fmd-file-upload-done .fmd-file-upload-pct {
+	color: #15803d;
+	opacity: 1;
+}
+
+.fmd-root .fmd-file-upload-error .fmd-file-upload-pct {
+	color: #b91c1c;
+	opacity: 1;
+}
+
+.fmd-root .fmd-payment-stripe-mount {
+	padding: 12px 14px;
+	margin-bottom: 12px;
+	background: var(--fmd-background-color);
+	border: 1px solid rgba(var(--fmd-color-rgb), 0.2);
+	border-radius: 6px;
+}
+
+.fmd-root .fmd-payment-error {
+	margin-bottom: 10px;
+	font-size: 13px;
+	color: #b91c1c;
+}
+
+.fmd-widget-iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: transparent;
+}
+
+.fmd-widget-autoclose-notice {
+	margin-top: 12px;
+	text-align: center;
+	font-size: 13px;
+	opacity: 0.68;
+}
+
 /**
  * ----------------------------------------------------------------------------
  * [ Utilities ]

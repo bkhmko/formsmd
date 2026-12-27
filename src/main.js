@@ -23,12 +23,20 @@ const {
 	initTimeEstimates,
 	initAutoPartialCapture,
 	applyFormGating,
+	resolveHiddenFields,
+	emitAnalyticsEvent,
+	initAnalyticsTracking,
+	initEndScreenExtras,
+	initAntiSpamWidgets,
+	collectAntiSpamTokens,
 } = require("./form-features");
 const { createFormsmdWidgetAPI } = require("./widget");
 const {
 	escape$1,
+	interpolateRedirectUrl,
 	isNumeric,
 	isSafeUrl,
+	parseDateFormat,
 	renderNunjucksTemplate,
 	safeEvalExpression,
 	sanitizeHtml,
@@ -43,7 +51,11 @@ const {
 	createBodyTemplate,
 	createContentTemplate,
 } = require("./templates-create");
-const { getTranslation } = require("./translations");
+const {
+	getTranslation,
+	isRtlLanguage,
+	LANGUAGE_LABELS,
+} = require("./translations");
 const createDOMPurify = require("dompurify");
 const hljs = require("highlight.js/lib/core");
 hljs.registerLanguage(
@@ -351,6 +363,59 @@ class Formsmd {
 			if (typeof options.passwordPrompt === "string") {
 				this.options.passwordPrompt = options.passwordPrompt;
 			}
+			if (options.hiddenFields !== undefined) {
+				this.options.hiddenFields = options.hiddenFields;
+			}
+			if (options.urlPrefill !== undefined) {
+				this.options.urlPrefill = options.urlPrefill;
+			}
+			if (typeof options.dateFormat === "string") {
+				this.options.dateFormat = options.dateFormat;
+			}
+			if (typeof options.dateCalendarPicker === "boolean") {
+				this.options.dateCalendarPicker = options.dateCalendarPicker;
+			}
+			if (typeof options.autoAdvance === "boolean") {
+				this.options.autoAdvance = options.autoAdvance;
+			}
+			if (options.messages && typeof options.messages === "object") {
+				this.options.messages = { ...options.messages };
+			}
+			if (Array.isArray(options.languages)) {
+				this.options.languages = options.languages;
+			}
+			if (options.analytics && typeof options.analytics === "object") {
+				this.options.analytics = options.analytics;
+			}
+			if (options.endScreen && typeof options.endScreen === "object") {
+				this.options.endScreen = options.endScreen;
+			}
+			if (options.turnstile && typeof options.turnstile === "object") {
+				this.options.turnstile = options.turnstile;
+			}
+			if (options.hcaptcha && typeof options.hcaptcha === "object") {
+				this.options.hcaptcha = options.hcaptcha;
+			}
+			if (typeof options.preventDuplicateSubmissions === "boolean") {
+				this.options.preventDuplicateSubmissions =
+					options.preventDuplicateSubmissions;
+			}
+			if (typeof options.duplicateSubmissionMessage === "string") {
+				this.options.duplicateSubmissionMessage =
+					options.duplicateSubmissionMessage;
+			}
+			if (options.payment && typeof options.payment === "object") {
+				this.options.payment = options.payment;
+			}
+			if (options.scheduling && typeof options.scheduling === "object") {
+				this.options.scheduling = options.scheduling;
+			}
+			if (options.fileUpload && typeof options.fileUpload === "object") {
+				this.options.fileUpload = options.fileUpload;
+			}
+			if (options.googleDrive && typeof options.googleDrive === "object") {
+				this.options.googleDrive = options.googleDrive;
+			}
 			// Send files as base64
 			if (
 				options.sendFilesAsBase64 !== undefined &&
@@ -580,6 +645,17 @@ class Formsmd {
 	};
 
 	/**
+	 * Build a canonical localStorage key scoped to this form instance and page.
+	 *
+	 * @param {string} suffix
+	 * @returns {string}
+	 */
+	getLocalStorageKey = (suffix) => {
+		const instance = this;
+		return `formsmd:${instance.getIdPrefix()}${window.location.hostname}${window.location.pathname}${suffix}`;
+	};
+
+	/**
 	 * Set the preferred color scheme (if one is found in the local storage).
 	 * Depending on the preference from settings, either the domain-wide or the
 	 * page-specific value is used.
@@ -766,11 +842,25 @@ class Formsmd {
 			});
 		}
 
-		// Re-render the bind <span> elements
+		// Re-render the bind <span> elements (respecting data-fmd-fallback when empty)
 		instance.container
 			.querySelectorAll(`span[data-fmd-bind-${name}]`)
 			.forEach((span) => {
-				span.innerText = instance.state.formData[name];
+				const rawVal = instance.state.formData[name];
+				const isEmpty =
+					rawVal === undefined ||
+					rawVal === null ||
+					rawVal === "" ||
+					(Array.isArray(rawVal) && rawVal.length === 0);
+				if (isEmpty && span.hasAttribute("data-fmd-fallback")) {
+					span.innerText = span.getAttribute("data-fmd-fallback") || "";
+				} else {
+					span.innerText = isEmpty
+						? ""
+						: Array.isArray(rawVal)
+							? rawVal.join(", ")
+							: rawVal;
+				}
 			});
 	};
 
@@ -977,10 +1067,16 @@ class Formsmd {
 			let name = urlParam[0];
 			let value = urlParam[1];
 
-			// Make sure URL parameters are id-scoped
+			// Make sure URL parameters are id-scoped unless options.urlPrefill explicitly allows bare keys
 			if (instance.state.settings.id !== "") {
 				if (name.startsWith(`${instance.state.settings.id}:`)) {
 					name = name.replace(`${instance.state.settings.id}:`, "");
+				} else if (
+					instance.options.urlPrefill === true ||
+					(Array.isArray(instance.options.urlPrefill) &&
+						instance.options.urlPrefill.includes(name))
+				) {
+					// Bare query param explicitly allowed via options.urlPrefill
 				} else {
 					continue;
 				}
@@ -1441,6 +1537,19 @@ class Formsmd {
 			return;
 		}
 
+		// Respect per-slide, template-level, or option-level auto-advance toggle
+		const slideAuto = slide.getAttribute("data-fmd-auto-advance");
+		const settingAuto = instance.state.settings["auto-advance"];
+		if (
+			slideAuto === "off" ||
+			(slideAuto !== "on" &&
+				(settingAuto === "off" ||
+					settingAuto === "false" ||
+					instance.options.autoAdvance === false))
+		) {
+			return;
+		}
+
 		// Only auto-advance when this choice is the sole visible field on the slide
 		const visibleFields = Array.from(
 			slide.querySelectorAll(".fmd-form-field"),
@@ -1542,24 +1651,58 @@ class Formsmd {
 			"image/webp",
 			"image/x-icon",
 		];
-		const file = e.target.files[0];
+		const files = Array.from(e.target.files || []);
+		const file = files[0];
 		if (file) {
+			const formField = e.target.closest(".fmd-form-field");
+			const fieldName =
+				(formField && formField.getAttribute("data-fmd-name")) ||
+				e.target.getAttribute("name") ||
+				"file";
+			const maxFiles = Number(e.target.getAttribute("data-fmd-max-files")) || 0;
+			const sizeLimitMb =
+				Number(formField && formField.getAttribute("data-fmd-size-limit")) || 0;
+
 			// Bug fix where you can drag in a non-image file and have it be accepted
-			// This bug exists on Chrome for macOS (and maybe others)
 			let fileValid = true;
-			if (
+			if (maxFiles > 0 && files.length > maxFiles) {
+				e.target.value = "";
+				fileValid = false;
+				if (formField) {
+					instance.addFieldError(
+						formField,
+						`${instance.getIdPrefix()}id_${fieldName}-error`,
+						`Please select at most ${maxFiles} files`,
+					);
+				}
+			} else if (
 				e.target.getAttribute("accept") === "image/*" &&
-				!imageFileTypes.includes(file.type)
+				files.some((f) => !imageFileTypes.includes(f.type))
 			) {
 				e.target.value = "";
 				fileValid = false;
-				const formField = e.target.closest(".fmd-form-field");
 				if (formField) {
-					const fieldName = formField.getAttribute("data-fmd-name") || "file";
 					instance.addFieldError(
 						formField,
 						`${instance.getIdPrefix()}id_${fieldName}-error`,
 						"Please select an image file",
+					);
+				}
+			} else if (
+				sizeLimitMb > 0 &&
+				files.some((f) => f.size > sizeLimitMb * 1024 * 1024)
+			) {
+				e.target.value = "";
+				fileValid = false;
+				if (formField) {
+					instance.addFieldError(
+						formField,
+						`${instance.getIdPrefix()}id_${fieldName}-error`,
+						getTranslation(
+							instance.state.settings.localization,
+							"file-input-size-error",
+							instance.options.messages,
+						),
 					);
 				}
 			}
@@ -1573,29 +1716,55 @@ class Formsmd {
 					}
 					fileExistsSection._objectUrl = null;
 				}
-				const safeFileName = escape$1(file.name, true);
-				if (imageFileTypes.includes(file.type)) {
-					const objUrl = URL.createObjectURL(file);
-					fileExistsSection._objectUrl = objUrl;
-					fileExistsSection.innerHTML = [
-						`<span class="fmd-form-file-img-container">`,
-						`	<img src="${objUrl}" alt="${safeFileName}">`,
-						`</span>`,
-						`<span class="fmd-d-block fmd-mt-3">`,
-						`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
-						`</span>\n`,
-					].join("\n");
+				if (files.length === 1) {
+					const safeFileName = escape$1(file.name, true);
+					if (imageFileTypes.includes(file.type)) {
+						const objUrl = URL.createObjectURL(file);
+						fileExistsSection._objectUrl = objUrl;
+						fileExistsSection.innerHTML = [
+							`<span class="fmd-form-file-img-container">`,
+							`	<img src="${objUrl}" alt="${safeFileName}">`,
+							`</span>`,
+							`<span class="fmd-d-block fmd-mt-3">`,
+							`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
+							`</span>\n`,
+						].join("\n");
+					} else {
+						fileExistsSection.innerHTML = [
+							`<span class="fmd-form-file-img-container">`,
+							`	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M352 448l0-256-112 0c-26.5 0-48-21.5-48-48l0-112L64 32C46.3 32 32 46.3 32 64l0 384c0 17.7 14.3 32 32 32l256 0c17.7 0 32-14.3 32-32zm-.5-288c-.7-2.8-2.1-5.4-4.2-7.4L231.4 36.7c-2.1-2.1-4.6-3.5-7.4-4.2L224 144c0 8.8 7.2 16 16 16l111.5 0zM0 64C0 28.7 28.7 0 64 0L220.1 0c12.7 0 24.9 5.1 33.9 14.1L369.9 129.9c9 9 14.1 21.2 14.1 33.9L384 448c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 64z"/></svg>`,
+							`</span>`,
+							`<span class="fmd-d-block fmd-mt-3">`,
+							`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
+							`</span>\n`,
+						].join("\n");
+					}
 				} else {
-					fileExistsSection.innerHTML = [
-						`<span class="fmd-form-file-img-container">`,
-						`	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M352 448l0-256-112 0c-26.5 0-48-21.5-48-48l0-112L64 32C46.3 32 32 46.3 32 64l0 384c0 17.7 14.3 32 32 32l256 0c17.7 0 32-14.3 32-32zm-.5-288c-.7-2.8-2.1-5.4-4.2-7.4L231.4 36.7c-2.1-2.1-4.6-3.5-7.4-4.2L224 144c0 8.8 7.2 16 16 16l111.5 0zM0 64C0 28.7 28.7 0 64 0L220.1 0c12.7 0 24.9 5.1 33.9 14.1L369.9 129.9c9 9 14.1 21.2 14.1 33.9L384 448c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 64z"/></svg>`,
-						`</span>`,
-						`<span class="fmd-d-block fmd-mt-3">`,
-						`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
-						`</span>\n`,
-					].join("\n");
+					const itemsHtml = files
+						.map((f) => {
+							const kb = Math.max(1, Math.round(f.size / 1024));
+							return `<span class="fmd-file-multi-item"><strong>${escape$1(f.name, true)}</strong> <span class="fmd-file-multi-size">(${kb} KB)</span></span>`;
+						})
+						.join("");
+					fileExistsSection.innerHTML = `<span class="fmd-file-multi-list">${itemsHtml}</span>`;
 				}
 				label.classList.add("fmd-file-exists");
+
+				// Direct signed-URL / upload-endpoint transfer with live progress bar
+				const uploadOpts = instance.options && instance.options.fileUpload;
+				if (
+					uploadOpts &&
+					(uploadOpts.uploadUrl ||
+						typeof uploadOpts.getSignedUrl === "function")
+				) {
+					instance.startDirectFileUpload(
+						fieldName,
+						files,
+						fileExistsSection,
+						formField,
+						uploadOpts,
+					);
+				}
 			}
 		}
 	};
@@ -1645,10 +1814,149 @@ class Formsmd {
 
 		// Reset
 		if (fileInput && label && fileExistsSection) {
+			const name = fileInput.getAttribute("name");
+			if (instance._uploadedFiles && name) {
+				delete instance._uploadedFiles[name];
+			}
 			fileInput.value = "";
 			instance.removeFieldErrors(e.target.closest(".fmd-form-field"));
 			label.classList.remove("fmd-file-exists");
 			fileExistsSection.innerHTML = "";
+		}
+	};
+
+	/**
+	 * Upload selected files directly to a signed URL or upload endpoint with
+	 * live XMLHttpRequest progress feedback.
+	 *
+	 * @param {string} fieldName
+	 * @param {Array.<File>} files
+	 * @param {HTMLElement} statusHost
+	 * @param {HTMLElement|null} formField
+	 * @param {Object} uploadOpts
+	 */
+	startDirectFileUpload = async (
+		fieldName,
+		files,
+		statusHost,
+		formField,
+		uploadOpts,
+	) => {
+		const instance = this;
+		if (!instance._uploadedFiles) {
+			instance._uploadedFiles = {};
+		}
+		delete instance._uploadedFiles[fieldName];
+
+		const barWrap = document.createElement("span");
+		barWrap.className = "fmd-file-upload-progress";
+		barWrap.innerHTML =
+			'<span class="fmd-file-upload-bar-track"><span class="fmd-file-upload-bar-fill" style="width:0%"></span></span><span class="fmd-file-upload-pct">Uploading 0%</span>';
+		statusHost.appendChild(barWrap);
+		const fillEl = barWrap.querySelector(".fmd-file-upload-bar-fill");
+		const pctEl = barWrap.querySelector(".fmd-file-upload-pct");
+
+		const uploadedResults = [];
+		const totalBytes = files.reduce((acc, f) => acc + (f.size || 1), 0);
+		let completedBytes = 0;
+
+		try {
+			for (const file of files) {
+				let targetUrl = uploadOpts.uploadUrl || "";
+				let method = uploadOpts.method || "POST";
+				let extraHeaders = { ...(uploadOpts.headers || {}) };
+				let body = null;
+				let publicUrl = "";
+
+				if (typeof uploadOpts.getSignedUrl === "function") {
+					const signed = await uploadOpts.getSignedUrl(file, {
+						fieldName,
+						formId: instance.state.settings.id || "",
+					});
+					targetUrl = signed.uploadUrl || signed.url || "";
+					method = signed.method || "PUT";
+					extraHeaders = { ...extraHeaders, ...(signed.headers || {}) };
+					if (method.toUpperCase() === "PUT") {
+						extraHeaders["Content-Type"] =
+							extraHeaders["Content-Type"] ||
+							file.type ||
+							"application/octet-stream";
+						body = file;
+					} else {
+						const fd = new FormData();
+						fd.append("file", file, file.name);
+						body = fd;
+					}
+					publicUrl = signed.fileUrl || signed.publicUrl || targetUrl;
+				} else {
+					const fd = new FormData();
+					fd.append("file", file, file.name);
+					fd.append("field", fieldName);
+					body = fd;
+				}
+
+				const resText = await new Promise((resolve, reject) => {
+					const xhr = new XMLHttpRequest();
+					xhr.open(method, targetUrl, true);
+					for (const [k, v] of Object.entries(extraHeaders)) {
+						xhr.setRequestHeader(k, v);
+					}
+					if (xhr.upload) {
+						xhr.upload.onprogress = (ev) => {
+							if (ev.lengthComputable) {
+								const pct = Math.min(
+									99,
+									Math.round(((completedBytes + ev.loaded) / totalBytes) * 100),
+								);
+								fillEl.style.width = `${pct}%`;
+								pctEl.textContent = `Uploading ${pct}%`;
+							}
+						};
+					}
+					xhr.onload = () => {
+						if (xhr.status >= 200 && xhr.status < 300) {
+							resolve(xhr.responseText || "");
+						} else {
+							reject(new Error(`Upload failed (${xhr.status})`));
+						}
+					};
+					xhr.onerror = () => reject(new Error("Upload network error"));
+					xhr.send(body);
+				});
+
+				completedBytes += file.size || 1;
+				let resolvedUrl = publicUrl;
+				if (!resolvedUrl && resText) {
+					try {
+						const parsed = JSON.parse(resText);
+						resolvedUrl = parsed.url || parsed.fileUrl || file.name;
+					} catch {
+						resolvedUrl = file.name;
+					}
+				}
+				uploadedResults.push({
+					name: file.name,
+					size: file.size,
+					type: file.type,
+					url: resolvedUrl || file.name,
+				});
+			}
+
+			instance._uploadedFiles[fieldName] = uploadedResults;
+			instance.state.formData[fieldName] = uploadedResults.map((r) => r.url);
+			fillEl.style.width = "100%";
+			pctEl.textContent = "Uploaded ✓";
+			barWrap.classList.add("fmd-file-upload-done");
+		} catch (err) {
+			pctEl.textContent = (err && err.message) || "Upload failed";
+			barWrap.classList.add("fmd-file-upload-error");
+			if (formField) {
+				instance.addFieldError(
+					formField,
+					`${instance.getIdPrefix()}id_${fieldName}-error`,
+					(err && err.message) || "File upload failed. Please try again.",
+				);
+			}
 		}
 	};
 
@@ -1782,7 +2090,11 @@ class Formsmd {
 						instance.addFieldError(
 							formField,
 							errorId,
-							getTranslation(localization, "choice-field-required"),
+							getTranslation(
+								localization,
+								"choice-field-required",
+								instance._activeMessages,
+							),
 						);
 
 						// Add WAI-ARIA tags to the inputs
@@ -1810,7 +2122,11 @@ class Formsmd {
 						instance.addFieldError(
 							formField,
 							errorId,
-							getTranslation(localization, "number-choice-field-required"),
+							getTranslation(
+								localization,
+								"number-choice-field-required",
+								instance._activeMessages,
+							),
 						);
 
 						// Add WAI-ARIA tags to the inputs
@@ -1864,7 +2180,11 @@ class Formsmd {
 						instance.addFieldError(
 							formField,
 							errorId,
-							getTranslation(localization, errorTranslationKey),
+							getTranslation(
+								localization,
+								errorTranslationKey,
+								instance._activeMessages,
+							),
 						);
 
 						// Add WAI-ARIA tags to the input
@@ -1893,7 +2213,11 @@ class Formsmd {
 							instance.addFieldError(
 								formField,
 								errorId,
-								getTranslation(localization, "file-input-size-error"),
+								getTranslation(
+									localization,
+									"file-input-size-error",
+									instance._activeMessages,
+								),
 							);
 
 							// Add WAI-ARIA tags to the input
@@ -2209,21 +2533,31 @@ class Formsmd {
 
 			for (const input of fileInputs) {
 				const name = input.getAttribute("name");
-				const file = input.files[0];
-
-				if (file) {
-					if (instance.options.sendFilesAsBase64) {
-						try {
-							const base64String = await instance.fileToBase64(file);
-							formData.append(name, base64String);
-							formData.append(`${name}Filename`, file.name);
-							formData.append(`${name}Type`, file.type);
-						} catch (error) {
-							console.error(`Error converting file to base64: ${error}`);
+				if (
+					instance._uploadedFiles &&
+					Array.isArray(instance._uploadedFiles[name]) &&
+					instance._uploadedFiles[name].length > 0
+				) {
+					formData.append(name, JSON.stringify(instance._uploadedFiles[name]));
+					_fileFields.push(name);
+					continue;
+				}
+				const fileList = Array.from(input.files || []);
+				if (fileList.length > 0) {
+					for (const file of fileList) {
+						if (instance.options.sendFilesAsBase64) {
+							try {
+								const base64String = await instance.fileToBase64(file);
+								formData.append(name, base64String);
+								formData.append(`${name}Filename`, file.name);
+								formData.append(`${name}Type`, file.type);
+							} catch (error) {
+								console.error(`Error converting file to base64: ${error}`);
+								formData.append(name, file);
+							}
+						} else {
 							formData.append(name, file);
 						}
-					} else {
-						formData.append(name, file);
 					}
 					_fileFields.push(name);
 				}
@@ -2274,57 +2608,59 @@ class Formsmd {
 		);
 		formData.append("_submitted", new Date().toUTCString());
 
-		// Process all files first
-		return processFiles().then(() => {
-			// Get and use reCAPTCHA token if site key provided
-			if (instance.options.recaptcha.siteKey) {
-				return instance.executeRecaptcha().then((token) => {
-					formData.append("_captcha", token);
-					return fetch(instance.state.settings["post-url"], {
-						method: "POST",
-						headers: instance.options.postHeaders,
-						body: formData,
-					})
-						.then((response) =>
-							response
-								.json()
-								.then((json) => {
-									return { ok: response.ok, json: json };
-								})
-								.catch((error) => {
-									console.error(error);
-									return { ok: response.ok, json: {} };
-								}),
-						)
-						.catch((error) => {
-							console.error(error);
-							return { ok: false, json: {} };
-						});
-				});
-			}
-
-			// No reCAPTCHA needed, just send the form data
-			return fetch(instance.state.settings["post-url"], {
-				method: "POST",
-				headers: instance.options.postHeaders,
-				body: formData,
-			})
-				.then((response) =>
-					response
-						.json()
-						.then((json) => {
-							return { ok: response.ok, json: json };
+		// Process all files first, then collect anti-spam tokens and POST
+		return processFiles()
+			.then(() => collectAntiSpamTokens(instance, formData))
+			.then(() => {
+				// Get and use reCAPTCHA token if site key provided
+				if (instance.options.recaptcha.siteKey) {
+					return instance.executeRecaptcha().then((token) => {
+						formData.append("_captcha", token);
+						return fetch(instance.state.settings["post-url"], {
+							method: "POST",
+							headers: instance.options.postHeaders,
+							body: formData,
 						})
-						.catch((error) => {
-							console.error(error);
-							return { ok: response.ok, json: {} };
-						}),
-				)
-				.catch((error) => {
-					console.error(error);
-					return { ok: false, json: {} };
-				});
-		});
+							.then((response) =>
+								response
+									.json()
+									.then((json) => {
+										return { ok: response.ok, json: json };
+									})
+									.catch((error) => {
+										console.error(error);
+										return { ok: response.ok, json: {} };
+									}),
+							)
+							.catch((error) => {
+								console.error(error);
+								return { ok: false, json: {} };
+							});
+					});
+				}
+
+				// No reCAPTCHA needed, just send the form data
+				return fetch(instance.state.settings["post-url"], {
+					method: "POST",
+					headers: instance.options.postHeaders,
+					body: formData,
+				})
+					.then((response) =>
+						response
+							.json()
+							.then((json) => {
+								return { ok: response.ok, json: json };
+							})
+							.catch((error) => {
+								console.error(error);
+								return { ok: response.ok, json: {} };
+							}),
+					)
+					.catch((error) => {
+						console.error(error);
+						return { ok: false, json: {} };
+					});
+			});
 	};
 
 	/**
@@ -2484,6 +2820,36 @@ class Formsmd {
 
 		// Notify extended fields (e.g., AI Follow-up dynamic prompt)
 		onExtendedSlideActive(instance, slide);
+
+		// Analytics tracking: start & question_view events
+		if (instance._analyticsState) {
+			const st = instance._analyticsState;
+			const now = Date.now();
+			const firstField = slide.querySelector(".fmd-form-field");
+			const firstNamed = firstField && firstField.querySelector("[name]");
+			const qName = firstField
+				? firstField.getAttribute("data-fmd-name") ||
+					(firstNamed && firstNamed.getAttribute("name")) ||
+					""
+				: "";
+			if (!st.started && (!fromInit || Boolean(firstField))) {
+				st.started = true;
+				emitAnalyticsEvent(instance, "start", {
+					slideIndex: index,
+					hiddenFields: { ...(instance.state.hiddenFields || {}) },
+				});
+			}
+			if (!slide.classList.contains("fmd-end-slide")) {
+				emitAnalyticsEvent(instance, "question_view", {
+					slideIndex: index,
+					questionName: qName,
+					timeOnPrevMs: fromInit ? 0 : now - st.slideEnteredAt,
+				});
+			}
+			st.slideEnteredAt = now;
+			st.lastSlideIndex = index;
+			st.lastQuestion = qName;
+		}
 
 		// Handle page progress (if applicable)
 		const pageProgress = instance.container.querySelector(".fmd-page-progress");
@@ -2834,15 +3200,41 @@ class Formsmd {
 				// Success
 				if (promiseResult.ok) {
 					// If next slide is the end slide: remove response id, remove form
-					// data from local storage, and redirect (if applicable)
+					// data from local storage, emit analytics submit, and redirect (if applicable)
 					if (nextSlideAndIndex.slide.classList.contains("fmd-end-slide")) {
 						instance.removeResponseId();
 						instance.removeSavedFormData();
-						const redirect =
+						if (instance.options.preventDuplicateSubmissions) {
+							try {
+								localStorage.setItem(
+									instance.getLocalStorageKey("submitted"),
+									"1",
+								);
+							} catch {
+								// Ignore
+							}
+						}
+						if (instance._analyticsState) {
+							instance._analyticsState.submitted = true;
+						}
+						emitAnalyticsEvent(instance, "submit", {
+							formData: { ...instance.state.formData },
+							totalTimeMs: instance._analyticsState
+								? Date.now() - instance._analyticsState.startedAt
+								: 0,
+							endingIndex: nextSlideAndIndex.index,
+						});
+						const rawRedirect =
 							nextSlideAndIndex.slide.getAttribute("data-fmd-redirect");
-						if (redirect && isSafeUrl(redirect)) {
-							window.location.href = redirect;
-							return;
+						if (rawRedirect) {
+							const finalRedirect = interpolateRedirectUrl(rawRedirect, {
+								...instance.state.data,
+								...instance.state.formData,
+							});
+							if (finalRedirect) {
+								window.location.href = finalRedirect;
+								return;
+							}
 						}
 					}
 
@@ -3207,7 +3599,11 @@ class Formsmd {
 		});
 
 		// 2. Number question slides with left-anchored pill counter
+		//    Slides sharing a `data-fmd-group` ID share one main number with sub-letters (e.g. 2a, 2b, 2c).
 		let questionNumber = 0;
+		let activeGroupId = "";
+		let activeGroupSubIdx = 0;
+		let activeGroupTitle = "";
 		instance.container
 			.querySelectorAll(".fmd-slide:not(.fmd-end-slide)")
 			.forEach((slide) => {
@@ -3218,10 +3614,42 @@ class Formsmd {
 				if (!hasFormField) {
 					return;
 				}
-				questionNumber += 1;
+				const groupId = slide.getAttribute("data-fmd-group") || "";
+				const slideGroupTitle =
+					slide.getAttribute("data-fmd-group-title") || "";
+				let badgeLabel = "";
+				let displayGroupTitle = "";
+				if (groupId) {
+					if (groupId === activeGroupId) {
+						activeGroupSubIdx += 1;
+					} else {
+						questionNumber += 1;
+						activeGroupId = groupId;
+						activeGroupSubIdx = 0;
+						activeGroupTitle = slideGroupTitle || groupId;
+					}
+					if (slideGroupTitle) {
+						activeGroupTitle = slideGroupTitle;
+					}
+					const subLetter = String.fromCharCode(97 + (activeGroupSubIdx % 26));
+					badgeLabel = `${questionNumber}${subLetter}`;
+					displayGroupTitle = activeGroupTitle;
+				} else {
+					activeGroupId = "";
+					activeGroupSubIdx = 0;
+					activeGroupTitle = "";
+					questionNumber += 1;
+					badgeLabel = String(questionNumber);
+				}
 				const grid = slide.querySelector(".fmd-grid");
 				if (!grid) {
 					return;
+				}
+				if (displayGroupTitle && !grid.querySelector(".fmd-group-badge")) {
+					const gBadge = document.createElement("div");
+					gBadge.className = "fmd-group-badge";
+					gBadge.textContent = displayGroupTitle;
+					grid.prepend(gBadge);
 				}
 				const firstHeading = grid.querySelector(
 					":scope > h1, :scope > h2, :scope > h3",
@@ -3233,7 +3661,7 @@ class Formsmd {
 					const badge = document.createElement("span");
 					badge.className = "fmd-question-counter";
 					badge.setAttribute("aria-hidden", "true");
-					badge.textContent = String(questionNumber);
+					badge.textContent = badgeLabel;
 					anchor.prepend(badge);
 				}
 			});
@@ -3364,8 +3792,76 @@ class Formsmd {
 		// 6h. Automatic drop-off / partial capture
 		initAutoPartialCapture(instance);
 
+		// 6i. Analytics lifecycle tracking & question-answer emitter
+		initAnalyticsTracking(instance);
+		if (!instance._analyticsAnswerBound) {
+			instance._analyticsAnswerBound = true;
+			const onAnswer = (ev) => {
+				const field =
+					ev.target &&
+					ev.target.closest &&
+					ev.target.closest(".fmd-form-field");
+				if (!field) {
+					return;
+				}
+				const namedEl = field.querySelector("[name]");
+				const qName =
+					field.getAttribute("data-fmd-name") ||
+					(ev.target &&
+						ev.target.getAttribute &&
+						ev.target.getAttribute("name")) ||
+					(namedEl && namedEl.getAttribute("name")) ||
+					"";
+				if (!qName) {
+					return;
+				}
+				emitAnalyticsEvent(instance, "question_answer", {
+					slideIndex: instance.state.slideData.currentIndex,
+					questionName: qName,
+					value: instance.state.formData[qName],
+				});
+			};
+			instance.container.addEventListener("change", onAnswer);
+			instance.registerCleanup(() => {
+				instance.container.removeEventListener("change", onAnswer);
+				instance._analyticsAnswerBound = false;
+			});
+		}
+
+		// 6j. End-screen extras (social share, copy link, download response summary)
+		initEndScreenExtras(instance);
+
+		// 6k. Anti-spam widgets (Cloudflare Turnstile & hCaptcha)
+		initAntiSpamWidgets(instance);
+
+		// 6l. Live multi-language switcher
+		const langSwitcher = instance.container.querySelector(".fmd-lang-switcher");
+		if (langSwitcher && !langSwitcher.dataset.fmdBound) {
+			langSwitcher.dataset.fmdBound = "1";
+			langSwitcher.addEventListener("change", () => {
+				instance.switchLanguage(langSwitcher.value);
+			});
+		}
+
 		// 7. Initialize all extended field types
 		initExtendedFields(instance);
+	};
+
+	/**
+	 * Switch the form's active language live, preserving the current slide index
+	 * and entered answers.
+	 *
+	 * @param {string} langCode
+	 */
+	switchLanguage = (langCode) => {
+		const instance = this;
+		const code = String(langCode || "en")
+			.trim()
+			.toLowerCase();
+		instance._activeLanguage = code;
+		instance._preserveSlideIndex = instance.state.slideData.currentIndex || 0;
+		instance._preserveFormData = { ...instance.state.formData };
+		instance._init(false);
 	};
 
 	/**
@@ -3376,9 +3872,21 @@ class Formsmd {
 	 * @param {HTMLInputElement} nativeInput
 	 */
 	enhanceDateInput = (nativeInput) => {
+		const instance = this;
+		const fmtStr =
+			nativeInput.getAttribute("data-fmd-date-format") ||
+			(instance.state.settings && instance.state.settings["date-format"]) ||
+			(instance.options && instance.options.dateFormat) ||
+			"MM/DD/YYYY";
+		const parsedFmt = parseDateFormat(fmtStr);
+		const showCalendarBtn =
+			nativeInput.getAttribute("data-fmd-date-calendar") === "true" ||
+			Boolean(instance.options && instance.options.dateCalendarPicker);
+
 		const wrapper = document.createElement("div");
 		wrapper.className = "fmd-ui-date";
 		wrapper.setAttribute("role", "group");
+		wrapper.setAttribute("data-fmd-date-format", parsedFmt.format);
 
 		const fieldEl = nativeInput.closest(".fmd-form-field");
 		const questionLabel = fieldEl
@@ -3426,7 +3934,7 @@ class Formsmd {
 			const sep = document.createElement("span");
 			sep.className = "fmd-ui-date-sep";
 			sep.setAttribute("aria-hidden", "true");
-			sep.textContent = "/";
+			sep.textContent = parsedFmt.sep;
 			return sep;
 		};
 
@@ -3434,11 +3942,40 @@ class Formsmd {
 		const day = makePart("fmd-ui-date-day", "Day", "DD", 2, "Day");
 		const year = makePart("fmd-ui-date-year", "Year", "YYYY", 4, "Year");
 
-		wrapper.appendChild(month.group);
-		wrapper.appendChild(makeSep());
-		wrapper.appendChild(day.group);
-		wrapper.appendChild(makeSep());
-		wrapper.appendChild(year.group);
+		const partMap = {
+			M: { part: month, autoPad: 2 },
+			D: { part: day, autoPad: 4 },
+			Y: { part: year, autoPad: null },
+		};
+		const orderedParts = parsedFmt.order.map((k) => partMap[k]);
+
+		orderedParts.forEach((entry, idx) => {
+			if (idx > 0) {
+				wrapper.appendChild(makeSep());
+			}
+			wrapper.appendChild(entry.part.group);
+		});
+
+		if (showCalendarBtn && !nativeInput.disabled) {
+			const calBtn = document.createElement("button");
+			calBtn.type = "button";
+			calBtn.className = "fmd-ui-date-cal-btn";
+			calBtn.setAttribute("aria-label", "Open calendar picker");
+			calBtn.innerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
+			calBtn.addEventListener("click", () => {
+				if (typeof nativeInput.showPicker === "function") {
+					try {
+						nativeInput.showPicker();
+						return;
+					} catch {
+						// Fallback below
+					}
+				}
+				nativeInput.click();
+			});
+			wrapper.appendChild(calBtn);
+		}
 
 		let syncingFromNative = false;
 
@@ -3504,7 +4041,11 @@ class Formsmd {
 			} else {
 				match = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
 				if (match) {
-					[, m, d, y] = match;
+					if (parsedFmt.order[0] === "D") {
+						[, d, m, y] = match;
+					} else {
+						[, m, d, y] = match;
+					}
 				}
 			}
 			if (m && d && y) {
@@ -3512,7 +4053,7 @@ class Formsmd {
 				day.inp.value = String(d).padStart(2, "0").slice(0, 2);
 				year.inp.value = String(y).slice(0, 4);
 				syncToNative();
-				year.inp.focus();
+				orderedParts[2].part.inp.focus();
 				return true;
 			}
 			return false;
@@ -3553,7 +4094,6 @@ class Formsmd {
 			cur.addEventListener("keydown", (e) => {
 				if ((e.key === "/" || e.key === "-" || e.key === ".") && next) {
 					e.preventDefault();
-					// Only advance when the current segment has digits (prevents skipping Day after auto-pad)
 					if (cur.value.trim() !== "") {
 						if (cur.maxLength === 2 && cur.value.length === 1) {
 							cur.value = cur.value.padStart(2, "0");
@@ -3586,13 +4126,28 @@ class Formsmd {
 			});
 		};
 
-		wirePart(month.inp, null, day.inp, 2);
-		wirePart(day.inp, month.inp, year.inp, 4);
-		wirePart(year.inp, day.inp, null, null);
+		wirePart(
+			orderedParts[0].part.inp,
+			null,
+			orderedParts[1].part.inp,
+			orderedParts[0].autoPad,
+		);
+		wirePart(
+			orderedParts[1].part.inp,
+			orderedParts[0].part.inp,
+			orderedParts[2].part.inp,
+			orderedParts[1].autoPad,
+		);
+		wirePart(
+			orderedParts[2].part.inp,
+			orderedParts[1].part.inp,
+			null,
+			orderedParts[2].autoPad,
+		);
 
 		nativeInput.addEventListener("focus", () => {
-			if (!month.inp.disabled) {
-				month.inp.focus();
+			if (!orderedParts[0].part.inp.disabled) {
+				orderedParts[0].part.inp.focus();
 			}
 		});
 		nativeInput.addEventListener("change", hydrateFromNative);
@@ -4171,13 +4726,65 @@ class Formsmd {
 		// Set the state to defaults
 		instance.setStateToDefaults();
 
+		// Determine active template & per-language overrides when language switcher is used
+		let activeTemplateSrc = instance._template;
+		let activeLangMessages = instance.options.messages || null;
+		let langOptionsNormalized = null;
+		if (
+			Array.isArray(instance.options.languages) &&
+			instance.options.languages.length > 0
+		) {
+			langOptionsNormalized = instance.options.languages.map((entry) => {
+				if (typeof entry === "string") {
+					const code = entry.trim().toLowerCase();
+					return { code, label: LANGUAGE_LABELS[code] || code.toUpperCase() };
+				}
+				const code = String(entry.code || "en")
+					.trim()
+					.toLowerCase();
+				return {
+					code,
+					label: entry.label || LANGUAGE_LABELS[code] || code.toUpperCase(),
+					template: entry.template,
+					messages: entry.messages,
+				};
+			});
+			if (instance._activeLanguage) {
+				const matched = langOptionsNormalized.find(
+					(l) => l.code === instance._activeLanguage,
+				);
+				if (matched) {
+					if (typeof matched.template === "string") {
+						activeTemplateSrc = matched.template;
+					}
+					if (matched.messages && typeof matched.messages === "object") {
+						activeLangMessages = {
+							...(instance.options.messages || {}),
+							...matched.messages,
+						};
+					}
+				}
+			}
+		}
+
 		// Initialize settings
-		const parsedTemplateAndSettings = parseSettings(instance._template);
+		const parsedTemplateAndSettings = parseSettings(activeTemplateSrc);
 		instance.template = parsedTemplateAndSettings.template;
 		instance.state.settings = {
 			...instance.state.settings,
 			...parsedTemplateAndSettings.settings,
 		};
+		if (langOptionsNormalized && langOptionsNormalized.length > 1) {
+			instance.state.settings["language-switcher-options"] =
+				langOptionsNormalized;
+		}
+		if (instance._activeLanguage) {
+			instance.state.settings.localization = instance._activeLanguage;
+			instance.state.settings.dir = isRtlLanguage(instance._activeLanguage)
+				? "rtl"
+				: "ltr";
+		}
+		instance._activeMessages = activeLangMessages;
 
 		// Add the root and body in case of inline
 		if (!instance.options.isFullPage) {
@@ -4267,12 +4874,22 @@ class Formsmd {
 		}
 		instance._hasUserInput = false;
 
-		// Create and add the stylesheet to the <head>
+		// Create and add the stylesheet to the ShadowRoot (if isolated) or <head>
 		if (isFirstInit) {
 			const stylesheet = document.createElement("style");
 			stylesheet.setAttribute("type", "text/css");
 			stylesheet.innerText = createStyles(instance.state.settings);
-			document.head.appendChild(stylesheet);
+			const rootNode =
+				typeof instance.container.getRootNode === "function"
+					? instance.container.getRootNode()
+					: null;
+			const isShadow =
+				typeof ShadowRoot !== "undefined" && rootNode instanceof ShadowRoot;
+			if (isShadow) {
+				rootNode.appendChild(stylesheet);
+			} else {
+				document.head.appendChild(stylesheet);
+			}
 			instance._styleEl = stylesheet;
 		}
 
@@ -4347,6 +4964,9 @@ class Formsmd {
 			...parsedTemplateAndData.data,
 		};
 
+		// Populate hidden fields from settings / options / URL query params before rendering
+		resolveHiddenFields(instance);
+
 		// Fetch data from remote source
 		// Then set to state and create the templates
 		instance.getRemoteData().then((promiseResult) => {
@@ -4396,6 +5016,7 @@ class Formsmd {
 			const bodyTemplateAndSettings = createBodyTemplate(
 				instance.state.settings,
 				instance.options.sanitize,
+				instance._activeMessages,
 			);
 			const bodyTemplate = bodyTemplateAndSettings.template;
 			instance.state.settings = bodyTemplateAndSettings.settings;
@@ -4421,6 +5042,7 @@ class Formsmd {
 					...instance.state.formData,
 				},
 				instance.options.sanitize,
+				instance._activeMessages,
 			);
 			instance.template = contentTemplateAndBindDivs.template;
 			instance.state.bindDivTemplates =
@@ -4467,6 +5089,33 @@ class Formsmd {
 				}
 			}
 
+			// Restore answers preserved across a live language switch
+			if (instance._preserveFormData) {
+				const preserved = instance._preserveFormData;
+				instance._preserveFormData = null;
+				for (const [k, v] of Object.entries(preserved)) {
+					if (v !== undefined && v !== null && v !== "") {
+						instance.state.formData[k] = v;
+						const input = instance.container.querySelector(`[name="${k}"]`);
+						if (input) {
+							if (input.type === "radio" || input.type === "checkbox") {
+								instance.setRadioCheckboxValue(
+									k,
+									input.classList.contains("fmd-form-num-check-input")
+										? "fmd-form-num-check-input"
+										: "fmd-form-str-check-input",
+									input.type,
+									v,
+								);
+							} else if (input.type !== "file") {
+								input.value = String(v);
+							}
+						}
+						instance.reRenderBindElems(k);
+					}
+				}
+			}
+
 			// Enhance rendered DOM with interactive UI details
 			instance.enhanceInteractiveUI();
 
@@ -4475,16 +5124,15 @@ class Formsmd {
 				.querySelector(".fmd-loader-container")
 				.classList.add("fmd-d-none");
 			if (instance.state.settings.page !== "single") {
-				const firstSlide =
-					instance.container.querySelectorAll(".fmd-slide")[
-						instance.options.startSlide
-					];
+				const allSlides = instance.container.querySelectorAll(".fmd-slide");
+				const targetIdx =
+					typeof instance._preserveSlideIndex === "number"
+						? Math.min(instance._preserveSlideIndex, allSlides.length - 1)
+						: instance.options.startSlide;
+				instance._preserveSlideIndex = null;
+				const firstSlide = allSlides[targetIdx] || allSlides[0];
 				firstSlide.classList.add("fmd-slide-active");
-				instance.hasNewActiveSlide(
-					firstSlide,
-					instance.options.startSlide,
-					true,
-				);
+				instance.hasNewActiveSlide(firstSlide, targetIdx, true);
 			} else {
 				instance.container
 					.querySelector(".fmd-single")
