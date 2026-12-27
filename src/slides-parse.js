@@ -318,7 +318,7 @@ function parseSlide(
 			// Start slides with custom start buttons are defined using the line
 			// "-> START -> <start button text>"
 			else if (line.match(/^start\s*->(.*)\s*$/i)) {
-				startBtn = line.slice(5).trim().slice(2).trim();
+				startBtn = escapeAttr(line.slice(5).trim().slice(2).trim());
 				slideType = "start";
 			}
 			// End slides are defined using the line "-> END"

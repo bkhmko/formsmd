@@ -304,14 +304,33 @@ function initChoiceEnhancements(instance) {
 				return;
 			}
 
-			// 2a. Fisher-Yates randomize existing choice cards
+			// 2a. Fisher-Yates randomize existing choice cards (cached per field across language re-inits)
 			if (hasRandomize) {
 				const items = Array.from(grid.querySelectorAll(".fmd-form-check"));
-				for (let i = items.length - 1; i > 0; i--) {
-					const j = Math.floor(Math.random() * (i + 1));
-					[items[i], items[j]] = [items[j], items[i]];
+				if (!instance._choiceOrderCache) {
+					instance._choiceOrderCache = {};
 				}
-				items.forEach((el) => grid.appendChild(el));
+				const cacheKey = name || "";
+				const cached = cacheKey ? instance._choiceOrderCache[cacheKey] : null;
+				if (cached && cached.length === items.length) {
+					cached.forEach((origIdx) => {
+						if (items[origIdx]) {
+							grid.appendChild(items[origIdx]);
+						}
+					});
+				} else {
+					const indices = items.map((_, idx) => idx);
+					for (let i = indices.length - 1; i > 0; i--) {
+						const j = Math.floor(Math.random() * (i + 1));
+						[indices[i], indices[j]] = [indices[j], indices[i]];
+					}
+					if (cacheKey) {
+						instance._choiceOrderCache[cacheKey] = indices;
+					}
+					indices.forEach((origIdx) => {
+						grid.appendChild(items[origIdx]);
+					});
+				}
 			}
 
 			// Helper to create an extra choice card (Other or None)
@@ -706,6 +725,9 @@ function initPhoneFlagPickers(instance) {
 			search.type = "text";
 			search.className = "fmd-ui-phone-search";
 			search.placeholder = "Search countries...";
+			search.setAttribute("role", "combobox");
+			search.setAttribute("aria-autocomplete", "list");
+			search.setAttribute("aria-expanded", "false");
 			search.setAttribute("aria-label", "Search countries");
 			search.setAttribute("aria-controls", listId);
 			search.setAttribute("autocomplete", "off");
@@ -794,24 +816,40 @@ function initPhoneFlagPickers(instance) {
 				if (trigger.disabled) {
 					return;
 				}
-				// Flip panel upward if near bottom of widget mount or viewport
-				const trigRect = trigger.getBoundingClientRect();
-				const boundEl = trigger.closest(".fmd-widget-mount");
-				const bottomLimit = boundEl
-					? boundEl.getBoundingClientRect().bottom
-					: window.innerHeight;
-				const spaceBelow = bottomLimit - trigRect.bottom;
-				const spaceAbove = boundEl
-					? trigRect.top - boundEl.getBoundingClientRect().top
-					: trigRect.top;
-				panel.classList.toggle(
-					"fmd-panel-flip-up",
-					spaceBelow < 240 && spaceAbove > spaceBelow,
-				);
-				wrapper.classList.add("fmd-is-open");
-				trigger.setAttribute("aria-expanded", "true");
 				search.value = "";
 				renderList("");
+				wrapper.classList.add("fmd-is-open");
+				trigger.setAttribute("aria-expanded", "true");
+				search.setAttribute("aria-expanded", "true");
+				// Flip panel upward if near bottom of widget mount (crossing Shadow DOM boundary) or viewport
+				const trigRect = trigger.getBoundingClientRect();
+				const rootNode =
+					typeof trigger.getRootNode === "function"
+						? trigger.getRootNode()
+						: null;
+				const boundEl =
+					trigger.closest(".fmd-widget-mount") ||
+					(rootNode &&
+					rootNode.host &&
+					typeof rootNode.host.closest === "function"
+						? rootNode.host.closest(".fmd-widget-mount")
+						: null);
+				const bottomLimit = boundEl
+					? Math.min(boundEl.getBoundingClientRect().bottom, window.innerHeight)
+					: window.innerHeight;
+				const topLimit = boundEl
+					? Math.max(boundEl.getBoundingClientRect().top, 0)
+					: 0;
+				const spaceBelow = bottomLimit - trigRect.bottom;
+				const spaceAbove = trigRect.top - topLimit;
+				const neededHeight = Math.min(
+					310,
+					Math.max(240, panel.offsetHeight || panel.scrollHeight || 300),
+				);
+				panel.classList.toggle(
+					"fmd-panel-flip-up",
+					spaceBelow < neededHeight && spaceAbove > spaceBelow,
+				);
 				search.focus();
 			};
 
@@ -819,6 +857,7 @@ function initPhoneFlagPickers(instance) {
 				wrapper.classList.remove("fmd-is-open");
 				panel.classList.remove("fmd-panel-flip-up");
 				trigger.setAttribute("aria-expanded", "false");
+				search.setAttribute("aria-expanded", "false");
 			};
 
 			trigger.addEventListener("click", () => {
@@ -921,7 +960,11 @@ function initTimeEstimates(instance) {
 			}
 			const el = document.createElement("div");
 			el.className = "fmd-time-estimate";
-			el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>${text}</span>`;
+			el.innerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+			const span = document.createElement("span");
+			span.textContent = text;
+			el.appendChild(span);
 			controls.insertAdjacentElement("afterend", el);
 		});
 }
@@ -957,9 +1000,11 @@ function initAutoPartialCapture(instance) {
 			return;
 		}
 		const varKeys = new Set(Object.keys(instance.state.variables || {}));
+		const hiddenKeys = new Set(Object.keys(instance.state.hiddenFields || {}));
 		const answeredFields = Object.entries(instance.state.formData).filter(
 			([k, v]) =>
 				!varKeys.has(k) &&
+				!hiddenKeys.has(k) &&
 				!k.endsWith("CountryCode") &&
 				v !== undefined &&
 				v !== null &&
@@ -1454,7 +1499,6 @@ function initAnalyticsTracking(instance) {
 		if (!st || st.submitted || st.dropoffSent || !instance._hasUserInput) {
 			return;
 		}
-		st.dropoffSent = true;
 		const varKeys = new Set(Object.keys(instance.state.variables || {}));
 		const hiddenKeys = new Set(Object.keys(instance.state.hiddenFields || {}));
 		const answeredCount = Object.entries(instance.state.formData || {}).filter(
@@ -1467,6 +1511,10 @@ function initAnalyticsTracking(instance) {
 				v !== "" &&
 				!(Array.isArray(v) && v.length === 0),
 		).length;
+		if (answeredCount === 0) {
+			return;
+		}
+		st.dropoffSent = true;
 		emitAnalyticsEvent(instance, "dropoff", {
 			slideIndex: st.lastSlideIndex,
 			lastQuestion: st.lastQuestion,

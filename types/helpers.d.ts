@@ -77,6 +77,7 @@ export function sanitizeHtml(html: string, createDOMPurifyFn: Function): string;
  * @param {string} templateStr
  * @param {Object} context
  * @param {boolean} [cacheable]
+ * @param {boolean} [autoescape]
  * @returns {string}
  */
 export function renderNunjucksTemplate(
@@ -84,6 +85,7 @@ export function renderNunjucksTemplate(
 	templateStr: string,
 	context: any,
 	cacheable?: boolean,
+	autoescape?: boolean,
 ): string;
 /**
  * Parse a date format string like "MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD",

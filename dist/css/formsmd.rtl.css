@@ -6656,3 +6656,144 @@
 	.fmd-visually-hidden-focusable:not(:focus):not(:focus-within):not(caption) {
 	position: absolute !important;
 }
+
+/* ---------------------------------------------------------------------------
+ * Widget hardening: launcher and close buttons live in the host page's light
+ * DOM, so protect their key visuals from aggressive host rules such as
+ * `button { background: red !important }`.
+ * ------------------------------------------------------------------------ */
+
+.fmd-widget-root .fmd-widget-popover-btn,
+.fmd-widget-root .fmd-widget-sidetab-btn {
+	color: #ffffff !important;
+	background-color: #000000 !important;
+	background-image: none !important;
+	border: 0 !important;
+	text-transform: none !important;
+	letter-spacing: normal !important;
+	text-shadow: none !important;
+	min-width: 0 !important;
+	min-height: 0 !important;
+	margin: 0 !important;
+}
+
+.fmd-widget-root .fmd-widget-popover-btn {
+	width: 54px !important;
+	height: 54px !important;
+	padding: 0 !important;
+	border-radius: 50% !important;
+}
+
+.fmd-widget-root .fmd-widget-sidetab-btn {
+	padding: 10px 18px !important;
+	font-size: 14px !important;
+	font-weight: 600 !important;
+	line-height: normal !important;
+}
+
+.fmd-widget-root .fmd-widget-close-btn {
+	width: 32px !important;
+	height: 32px !important;
+	min-width: 0 !important;
+	min-height: 0 !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	background-image: none !important;
+	box-shadow: none !important;
+	text-shadow: none !important;
+	border-radius: 50% !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * Narrow widget containers (e.g. the 380px desktop Popover) stack float/split
+ * media layouts based on the widget's own width, not the viewport's.
+ * ------------------------------------------------------------------------ */
+
+.fmd-widget-mount {
+	container-type: inline-size;
+	container-name: fmd-widget;
+}
+
+/* Inline embeds size split media to their container, never the viewport */
+.fmd-root.fmd-root-inline
+	.fmd-slide[data-fmd-media-layout="split-left"].fmd-slide-exiting,
+.fmd-root.fmd-root-inline
+	.fmd-slide[data-fmd-media-layout="split-right"].fmd-slide-exiting {
+	min-height: 100%;
+}
+
+@media (max-width: 899.98px) {
+	.fmd-root.fmd-root-inline
+		.fmd-slide[data-fmd-media-layout="split-left"]
+		> .fmd-slide-media,
+	.fmd-root.fmd-root-inline
+		.fmd-slide[data-fmd-media-layout="split-right"]
+		> .fmd-slide-media {
+		height: 220px;
+		min-height: 0;
+	}
+}
+
+@container fmd-widget (max-width: 640px) {
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-left"].fmd-slide-active,
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-left"].fmd-slide-exiting,
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-right"].fmd-slide-active,
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-right"].fmd-slide-exiting {
+		grid-template-columns: 1fr;
+		gap: 20px;
+	}
+
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-right"] > .fmd-slide-media,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"] > .fmd-slide-media {
+		order: 0;
+	}
+
+	.fmd-root .fmd-slide[data-fmd-media-layout="float-right"] > .fmd-grid,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"] > .fmd-grid {
+		order: 1;
+	}
+
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-left"].fmd-slide-active,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-left"].fmd-slide-exiting,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"].fmd-slide-active,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"].fmd-slide-exiting {
+		grid-template-columns: 1fr;
+		grid-template-rows: auto 1fr;
+	}
+
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-left"] > .fmd-slide-media,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"] > .fmd-slide-media {
+		position: relative;
+		height: 180px;
+		min-height: 0;
+	}
+
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-left"] > .fmd-grid,
+	.fmd-root .fmd-slide[data-fmd-media-layout="split-right"] > .fmd-grid {
+		padding: 28px 20px 56px;
+	}
+}
+
+/* Full-screen mobile Popover: reserve a strip for the close button so it
+ * never overlaps the progress bar, counter or first line of content. */
+@media (max-width: 640px) {
+	.fmd-widget-popover .fmd-widget-dialog {
+		box-sizing: border-box;
+		padding-top: 52px;
+	}
+	.fmd-widget-popover .fmd-widget-close-btn {
+		top: 10px;
+		left: 12px;
+	}
+	.fmd-widget-popover.fmd-widget-pos-left .fmd-widget-close-btn {
+		left: auto;
+		right: 12px;
+	}
+}
+
+/* Shadow DOM isolation: scope wrapper that carries the widget mode classes */
+.fmd-shadow-scope {
+	display: block;
+	width: 100%;
+	height: 100%;
+}

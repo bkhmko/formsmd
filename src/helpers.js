@@ -613,7 +613,61 @@ exports.sanitizeHtml = sanitizeHtml;
 
 // Shared Nunjucks environment + template compilation cache
 let sharedNunjucksEnv = null;
+let sharedNunjucksAutoescapeEnv = null;
 const compiledTemplates = new Map();
+
+const BLOCKED_TEMPLATE_KEYS = new Set([
+	"constructor",
+	"__proto__",
+	"prototype",
+	"__defineGetter__",
+	"__defineSetter__",
+	"__lookupGetter__",
+	"__lookupSetter__",
+	"caller",
+	"callee",
+	"arguments",
+	"globalThis",
+	"process",
+	"mainModule",
+]);
+
+function installNunjucksSandbox(nunjucksMod) {
+	if (
+		!nunjucksMod ||
+		!nunjucksMod.runtime ||
+		nunjucksMod.runtime.__fmdSandboxed
+	) {
+		return;
+	}
+	const rt = nunjucksMod.runtime;
+	if (typeof rt.memberLookup === "function") {
+		const origLookup = rt.memberLookup;
+		rt.memberLookup = function (obj, val) {
+			if (obj === undefined || obj === null) {
+				return undefined;
+			}
+			// Never allow property lookups on Function objects (blocks range['constr'+'uctor'])
+			if (typeof obj === "function") {
+				return undefined;
+			}
+			if (BLOCKED_TEMPLATE_KEYS.has(String(val))) {
+				return undefined;
+			}
+			return origLookup.call(this, obj, val);
+		};
+	}
+	if (typeof rt.contextOrFrameLookup === "function") {
+		const origCtxLookup = rt.contextOrFrameLookup;
+		rt.contextOrFrameLookup = function (context, frame, name) {
+			if (BLOCKED_TEMPLATE_KEYS.has(String(name))) {
+				return undefined;
+			}
+			return origCtxLookup.call(this, context, frame, name);
+		};
+	}
+	rt.__fmdSandboxed = true;
+}
 
 /**
  * Render a Nunjucks template string using a single shared Environment
@@ -623,29 +677,59 @@ const compiledTemplates = new Map();
  * @param {string} templateStr
  * @param {Object} context
  * @param {boolean} [cacheable]
+ * @param {boolean} [autoescape]
  * @returns {string}
  */
-function renderNunjucksTemplate(nunjucksMod, templateStr, context, cacheable) {
+function renderNunjucksTemplate(
+	nunjucksMod,
+	templateStr,
+	context,
+	cacheable,
+	autoescape,
+) {
+	installNunjucksSandbox(nunjucksMod);
 	if (
 		typeof nunjucksMod.Environment !== "function" ||
 		typeof nunjucksMod.Template !== "function"
 	) {
 		return nunjucksMod.renderString(templateStr, context);
 	}
-	if (!sharedNunjucksEnv) {
-		sharedNunjucksEnv = new nunjucksMod.Environment(null, {
-			autoescape: false,
-		});
+	let env;
+	if (autoescape) {
+		if (!sharedNunjucksAutoescapeEnv) {
+			sharedNunjucksAutoescapeEnv = new nunjucksMod.Environment(null, {
+				autoescape: true,
+			});
+		}
+		env = sharedNunjucksAutoescapeEnv;
+	} else {
+		if (!sharedNunjucksEnv) {
+			sharedNunjucksEnv = new nunjucksMod.Environment(null, {
+				autoescape: false,
+			});
+		}
+		env = sharedNunjucksEnv;
 	}
-	if (cacheable !== false) {
+	if (cacheable !== false && !autoescape) {
 		let compiled = compiledTemplates.get(templateStr);
 		if (!compiled) {
-			compiled = new nunjucksMod.Template(templateStr, sharedNunjucksEnv);
+			compiled = new nunjucksMod.Template(templateStr, env);
 			compiledTemplates.set(templateStr, compiled);
 		}
 		return compiled.render(context);
 	}
-	return sharedNunjucksEnv.renderString(templateStr, context);
+	try {
+		return env.renderString(templateStr, context);
+	} catch (err) {
+		if (
+			err &&
+			typeof err.message === "string" &&
+			err.message.includes("Unable to call")
+		) {
+			return "";
+		}
+		throw err;
+	}
 }
 
 exports.renderNunjucksTemplate = renderNunjucksTemplate;
@@ -710,6 +794,7 @@ function interpolateRedirectUrl(rawUrl, data) {
 				val === undefined ||
 				val === null ||
 				val === "" ||
+				(typeof val === "string" && val.trim() === "") ||
 				(Array.isArray(val) && val.length === 0);
 			if (isEmpty) {
 				return fallback !== undefined

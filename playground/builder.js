@@ -776,12 +776,94 @@
 		return { settings: s, slides: [w, q1, q2, q3, q4, end] };
 	}
 
+	// Coerce a value from an untrusted draft to the type of its default.
+	function coerceLike(defaultVal, val) {
+		if (val === undefined) {
+			return defaultVal;
+		}
+		if (typeof defaultVal === "string") {
+			return typeof val === "string"
+				? val
+				: typeof val === "number" || typeof val === "boolean"
+					? String(val)
+					: defaultVal;
+		}
+		if (typeof defaultVal === "boolean") {
+			return typeof val === "boolean" ? val : defaultVal;
+		}
+		if (typeof defaultVal === "number") {
+			const n = Number(val);
+			return val !== "" && val !== null && Number.isFinite(n) ? n : defaultVal;
+		}
+		if (Array.isArray(defaultVal)) {
+			return Array.isArray(val) ? val : defaultVal;
+		}
+		return val;
+	}
+
+	// Keys with no default: keep strings/booleans/arrays, stringify numbers,
+	// drop nulls and stray objects so `.trim()` and friends never crash.
+	function coerceUnknown(val) {
+		if (
+			typeof val === "string" ||
+			typeof val === "boolean" ||
+			Array.isArray(val)
+		) {
+			return val;
+		}
+		if (typeof val === "number") {
+			return Number.isFinite(val) ? String(val) : undefined;
+		}
+		return undefined;
+	}
+
+	function normalizeChoiceList(list, allowObjects) {
+		if (!Array.isArray(list)) {
+			return null;
+		}
+		const out = [];
+		for (const item of list) {
+			if (typeof item === "string") {
+				out.push(item);
+			} else if (typeof item === "number" || typeof item === "boolean") {
+				out.push(String(item));
+			} else if (allowObjects && item && typeof item === "object") {
+				const label = coerceUnknown(item.label);
+				if (typeof label !== "string" || !label) {
+					continue;
+				}
+				const clean = { label };
+				for (const k of ["value", "image", "alt"]) {
+					const v = coerceUnknown(item[k]);
+					if (typeof v === "string") {
+						clean[k] = v;
+					}
+				}
+				out.push(clean);
+			}
+		}
+		return out;
+	}
+
 	function normalizeSlide(raw, existingSlides, usedIds) {
 		const obj = raw && typeof raw === "object" ? raw : {};
 		const type =
 			typeof obj.type === "string" && TYPE_META[obj.type] ? obj.type : "text";
 		const base = createDefaultSlide(type, existingSlides);
-		const merged = { ...base, ...obj, type };
+		const merged = { ...base, type };
+		for (const [k, v] of Object.entries(obj)) {
+			if (k === "type" || k === "media" || k === "__proto__") {
+				continue;
+			}
+			if (Object.prototype.hasOwnProperty.call(base, k)) {
+				merged[k] = coerceLike(base[k], v);
+			} else {
+				const cv = coerceUnknown(v);
+				if (cv !== undefined) {
+					merged[k] = cv;
+				}
+			}
+		}
 		if (!merged.id || typeof merged.id !== "string" || usedIds.has(merged.id)) {
 			merged.id = uid();
 		}
@@ -802,8 +884,29 @@
 					? Math.min(200, Math.max(0, Number(rawMedia.brightness)))
 					: 100,
 		};
-		if (!Array.isArray(merged.calculations)) {
-			merged.calculations = [];
+		merged.calculations = Array.isArray(merged.calculations)
+			? merged.calculations
+					.filter((c) => c && typeof c === "object" && !Array.isArray(c))
+					.map((c) => {
+						const clean = {};
+						for (const [k, v] of Object.entries(c)) {
+							const cv = coerceUnknown(v);
+							if (cv !== undefined && !Array.isArray(cv)) {
+								clean[k] = cv;
+							}
+						}
+						return clean;
+					})
+			: [];
+		for (const key of ["choices", "options", "rows", "columns"]) {
+			if (merged[key] !== undefined) {
+				const cleaned = normalizeChoiceList(merged[key], key === "choices");
+				if (cleaned) {
+					merged[key] = cleaned;
+				} else {
+					delete merged[key];
+				}
+			}
 		}
 		if (
 			(type === "choice" ||
@@ -828,7 +931,7 @@
 		return merged;
 	}
 
-	function normalizeState(raw) {
+	function normalizeState(raw, opts) {
 		if (
 			!raw ||
 			typeof raw !== "object" ||
@@ -837,23 +940,50 @@
 		) {
 			return null;
 		}
-		const settings = {
-			...defaultSettings(),
-			...(raw.settings && typeof raw.settings === "object" ? raw.settings : {}),
-		};
+		const defaults = defaultSettings();
+		const settings = { ...defaults };
+		const rawSettings =
+			raw.settings && typeof raw.settings === "object" ? raw.settings : {};
+		for (const [k, v] of Object.entries(rawSettings)) {
+			if (k === "__proto__") {
+				continue;
+			}
+			if (Object.prototype.hasOwnProperty.call(defaults, k)) {
+				settings[k] = coerceLike(defaults[k], v);
+			} else {
+				const cv = coerceUnknown(v);
+				if (cv !== undefined && !Array.isArray(cv)) {
+					settings[k] = cv;
+				}
+			}
+		}
 		const usedIds = new Set();
 		const slides = [];
 		for (const rawSlide of raw.slides) {
 			slides.push(normalizeSlide(rawSlide, slides, usedIds));
 		}
-		return { settings, slides };
+		const result = { settings, slides };
+		if (opts && opts.skipCompileCheck) {
+			return result;
+		}
+		// Reject drafts that still can't compile, instead of bricking the builder
+		try {
+			compileToTemplate(result, { forPreview: true });
+			compileToTemplate(result, { forPreview: false });
+		} catch {
+			return null;
+		}
+		return result;
 	}
 
 	function loadInitialState() {
 		try {
 			const raw = localStorage.getItem(DRAFT_KEY);
 			if (raw) {
-				const normalized = normalizeState(JSON.parse(raw));
+				// Compiler isn't initialized yet at boot; the first render is guarded below
+				const normalized = normalizeState(JSON.parse(raw), {
+					skipCompileCheck: true,
+				});
 				if (normalized) {
 					return normalized;
 				}
@@ -881,7 +1011,14 @@
 	 * ========================================================================== */
 
 	const MAX_HISTORY = 100;
-	let historyStack = [{ stateJson: JSON.stringify(state), selectedSlideId }];
+	let historyStack = [
+		{
+			stateJson: JSON.stringify(state),
+			selectedSlideId,
+			selectionBefore: selectedSlideId,
+		},
+	];
+	let pendingSelectionBefore = null;
 	let historyIndex = 0;
 	let historyTimer = null;
 	let isApplyingHistory = false;
@@ -900,7 +1037,7 @@
 		}
 	}
 
-	function recordHistory() {
+	function recordHistory(selectionBefore) {
 		if (isApplyingHistory) {
 			return;
 		}
@@ -908,6 +1045,13 @@
 			clearTimeout(historyTimer);
 			historyTimer = null;
 		}
+		const before =
+			selectionBefore !== undefined
+				? selectionBefore
+				: pendingSelectionBefore !== null
+					? pendingSelectionBefore
+					: selectedSlideId;
+		pendingSelectionBefore = null;
 		const stateJson = JSON.stringify(state);
 		const current = historyStack[historyIndex];
 		if (current && current.stateJson === stateJson) {
@@ -917,7 +1061,7 @@
 		if (historyIndex < historyStack.length - 1) {
 			historyStack.length = historyIndex + 1;
 		}
-		historyStack.push({ stateJson, selectedSlideId });
+		historyStack.push({ stateJson, selectedSlideId, selectionBefore: before });
 		if (historyStack.length > MAX_HISTORY) {
 			historyStack.shift();
 		} else {
@@ -932,6 +1076,8 @@
 		}
 		if (historyTimer) {
 			clearTimeout(historyTimer);
+		} else {
+			pendingSelectionBefore = selectedSlideId;
 		}
 		updateHistoryButtons();
 		historyTimer = setTimeout(() => {
@@ -946,25 +1092,98 @@
 			historyTimer = null;
 			recordHistory();
 		}
+		// The next discrete op starts from the current selection
+		pendingSelectionBefore = selectedSlideId;
 	}
 
-	function applyHistoryEntry(entry, statusLabel) {
+	// Remember which inspector control has focus (and its caret) so undo/redo
+	// re-renders don't throw the user out of the field they're editing.
+	function captureInspectorFocus() {
+		const body = document.getElementById("inspector-body");
+		const active = document.activeElement;
+		if (!body || !active || !body.contains(active)) {
+			return null;
+		}
+		const controls = Array.from(
+			body.querySelectorAll("input, textarea, select, button"),
+		);
+		const idx = controls.indexOf(active);
+		if (idx === -1) {
+			return null;
+		}
+		let start = null;
+		let end = null;
+		try {
+			start = active.selectionStart;
+			end = active.selectionEnd;
+		} catch {
+			// Not a text control
+		}
+		return {
+			idx,
+			tag: active.tagName,
+			type: active.type,
+			tab: activeInspTab,
+			slideId: selectedSlideId,
+			start,
+			end,
+		};
+	}
+
+	function restoreInspectorFocus(info) {
+		if (
+			!info ||
+			info.tab !== activeInspTab ||
+			info.slideId !== selectedSlideId
+		) {
+			return;
+		}
+		const body = document.getElementById("inspector-body");
+		if (!body) {
+			return;
+		}
+		const controls = Array.from(
+			body.querySelectorAll("input, textarea, select, button"),
+		);
+		const el = controls[info.idx];
+		if (!el || el.tagName !== info.tag || el.type !== info.type) {
+			return;
+		}
+		el.focus({ preventScroll: true });
+		if (typeof info.start === "number" && typeof el.value === "string") {
+			try {
+				const len = el.value.length;
+				el.setSelectionRange(
+					Math.min(info.start, len),
+					Math.min(info.end, len),
+				);
+			} catch {
+				// Not a text control
+			}
+		}
+	}
+
+	function applyHistoryEntry(entry, statusLabel, preferredSelection) {
 		isApplyingHistory = true;
 		if (previewTimer) {
 			clearTimeout(previewTimer);
 			previewTimer = null;
 		}
+		const focusInfo = captureInspectorFocus();
 		try {
 			state = JSON.parse(entry.stateJson);
-			const exists = state.slides.some((s) => s.id === entry.selectedSlideId);
-			selectedSlideId = exists
-				? entry.selectedSlideId
-				: state.slides[0]
-					? state.slides[0].id
-					: null;
+			const has = (id) => id && state.slides.some((s) => s.id === id);
+			selectedSlideId = has(preferredSelection)
+				? preferredSelection
+				: has(entry.selectedSlideId)
+					? entry.selectedSlideId
+					: state.slides[0]
+						? state.slides[0].id
+						: null;
 			syncTopbarTitle();
 			renderSlideList();
 			renderInspector();
+			restoreInspectorFocus(focusInfo);
 			renderPreviewNow();
 			saveDraft();
 			const syncEl = document.getElementById("status-sync");
@@ -982,22 +1201,47 @@
 		if (historyIndex <= 0) {
 			return false;
 		}
+		const undone = historyStack[historyIndex];
 		historyIndex -= 1;
-		applyHistoryEntry(historyStack[historyIndex], "Undone");
+		// Go back to what was selected right before the undone change
+		applyHistoryEntry(
+			historyStack[historyIndex],
+			"Undone",
+			undone.selectionBefore,
+		);
 		return true;
 	}
 
 	function redo() {
-		if (historyTimer) {
-			clearTimeout(historyTimer);
-			historyTimer = null;
-		}
+		// Commit any in-flight typing first; that new edit becomes the latest
+		// step (and correctly truncates the redo branch) instead of being lost.
+		flushPendingHistory();
 		if (historyIndex >= historyStack.length - 1) {
 			return false;
 		}
 		historyIndex += 1;
 		applyHistoryEntry(historyStack[historyIndex], "Redone");
 		return true;
+	}
+
+	// Undo button on a toast reverts *that* operation, not whatever happens to
+	// be the newest history step when the button is clicked.
+	function makeUndoForLatestOp() {
+		const opEntry = historyStack[historyIndex];
+		return () => {
+			flushPendingHistory();
+			const opIdx = historyStack.indexOf(opEntry);
+			if (opIdx <= 0 || historyIndex < opIdx) {
+				// Already undone, or fell off the 100-step history
+				return;
+			}
+			historyIndex = opIdx - 1;
+			applyHistoryEntry(
+				historyStack[historyIndex],
+				"Undone",
+				opEntry.selectionBefore,
+			);
+		};
 	}
 
 	function saveDraft() {
@@ -1820,6 +2064,19 @@
 		if (!list) {
 			return;
 		}
+		// Remember keyboard focus inside the outline so rebuilding it doesn't
+		// dump focus on <body> (it follows the slide, e.g. after a move).
+		let focusRestore = null;
+		const activeEl = document.activeElement;
+		if (activeEl && list.contains(activeEl)) {
+			const ownerItem = activeEl.closest(".slide-item");
+			if (ownerItem && ownerItem.dataset.slideId) {
+				focusRestore = {
+					slideId: ownerItem.dataset.slideId,
+					actionTitle: activeEl !== ownerItem ? activeEl.title || null : null,
+				};
+			}
+		}
 		list.innerHTML = "";
 		const badges = computeSlideBadges(state.slides);
 
@@ -1829,6 +2086,7 @@
 			item.className = `slide-item${isSelected ? " is-selected" : ""}`;
 			item.setAttribute("role", "listitem");
 			item.setAttribute("tabindex", "0");
+			item.dataset.slideId = sl.id;
 			if (isSelected) {
 				item.setAttribute("aria-current", "true");
 			}
@@ -1975,6 +2233,30 @@
 
 			list.appendChild(item);
 		});
+
+		if (focusRestore) {
+			const items = Array.from(list.querySelectorAll(".slide-item"));
+			const target =
+				items.find((el) => el.dataset.slideId === focusRestore.slideId) ||
+				items.find((el) => el.dataset.slideId === selectedSlideId) ||
+				items[0];
+			if (target) {
+				// Focus the item first: its action buttons are only displayed once
+				// the item has focus-within, so they can't take focus before that.
+				target.focus({ preventScroll: true });
+				if (focusRestore.actionTitle) {
+					const btn = Array.from(target.querySelectorAll("button")).find(
+						(b) => b.title === focusRestore.actionTitle,
+					);
+					if (btn && !btn.disabled) {
+						btn.focus({ preventScroll: true });
+					}
+				}
+				if (typeof target.scrollIntoView === "function") {
+					target.scrollIntoView({ block: "nearest" });
+				}
+			}
+		}
 	}
 
 	function moveSlide(fromIdx, toIdx) {
@@ -2033,7 +2315,7 @@
 		renderInspector();
 		schedulePreview({ skipHistory: true });
 		showToast("Slide deleted.", {
-			undoFn: () => undo(),
+			undoFn: makeUndoForLatestOp(),
 		});
 	}
 
@@ -3867,7 +4149,7 @@
 		renderPreviewNow();
 		saveDraft();
 		showToast(`Loaded "${state.settings.title}" template.`, {
-			undoFn: () => undo(),
+			undoFn: makeUndoForLatestOp(),
 		});
 	});
 
@@ -4008,18 +4290,38 @@
 						return;
 					}
 					flushPendingHistory();
-					state = normalized;
-					selectedSlideId = state.slides[0].id;
-					recordHistory();
-					syncTopbarTitle();
-					setInspectorTab("slide");
-					renderSlideList();
-					renderInspector();
-					renderPreviewNow();
+					const prevState = state;
+					const prevSelected = selectedSlideId;
+					const opSelection = selectedSlideId;
+					try {
+						state = normalized;
+						selectedSlideId = state.slides[0].id;
+						syncTopbarTitle();
+						setInspectorTab("slide");
+						renderSlideList();
+						renderInspector();
+						renderPreviewNow();
+					} catch (renderErr) {
+						state = prevState;
+						selectedSlideId = prevSelected;
+						syncTopbarTitle();
+						renderSlideList();
+						renderInspector();
+						renderPreviewNow();
+						console.error(renderErr);
+						showToast(
+							"That draft couldn't be rendered, so nothing was changed.",
+							{
+								isError: true,
+							},
+						);
+						return;
+					}
+					recordHistory(opSelection);
 					saveDraft();
 					showToast(
 						`Imported "${state.settings.title}" (${state.slides.length} slides).`,
-						{ undoFn: () => undo() },
+						{ undoFn: makeUndoForLatestOp() },
 					);
 				} catch {
 					showToast("Could not parse JSON file.", { isError: true });
@@ -4156,7 +4458,12 @@
 						active &&
 						typeof active.closest === "function" &&
 						Boolean(active.closest("#preview-mount, .fmd-widget-root"));
-					if (!insidePreview) {
+					// While a test widget is open, the builder behind it is inert: leave
+					// ⌘Z to the widget's own inputs instead of rewriting the draft.
+					const testWidgetOpen = Boolean(
+						document.querySelector(".fmd-widget-root.fmd-widget-is-open"),
+					);
+					if (!insidePreview && !testWidgetOpen) {
 						e.preventDefault();
 						if (isUndo) {
 							undo();
@@ -4170,10 +4477,44 @@
 		true,
 	);
 
-	// Initial render
-	syncTopbarTitle();
-	updateHistoryButtons();
-	renderSlideList();
-	renderInspector();
-	renderPreviewNow();
+	// Initial render (a stored draft that can't render falls back to a template
+	// instead of crashing on every reload)
+	try {
+		compileToTemplate(state, { forPreview: true });
+		syncTopbarTitle();
+		updateHistoryButtons();
+		renderSlideList();
+		renderInspector();
+		renderPreviewNow();
+	} catch (bootErr) {
+		console.error("Saved draft could not be rendered:", bootErr);
+		try {
+			localStorage.setItem(
+				`${DRAFT_KEY}:broken`,
+				localStorage.getItem(DRAFT_KEY) || "",
+			);
+		} catch {
+			// Ignore
+		}
+		state = createPreset("lead");
+		selectedSlideId = state.slides[0].id;
+		historyStack = [
+			{
+				stateJson: JSON.stringify(state),
+				selectedSlideId,
+				selectionBefore: selectedSlideId,
+			},
+		];
+		historyIndex = 0;
+		saveDraft();
+		syncTopbarTitle();
+		updateHistoryButtons();
+		renderSlideList();
+		renderInspector();
+		renderPreviewNow();
+		showToast(
+			"Your saved draft couldn't be opened, so a template was loaded. A copy was kept in localStorage.",
+			{ isError: true },
+		);
+	}
 })();

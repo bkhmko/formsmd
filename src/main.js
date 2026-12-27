@@ -818,15 +818,29 @@ class Formsmd {
 				const safeTpl = instance.options.sanitize
 					? stripDangerousTemplateTags(rawTemplate)
 					: rawTemplate;
+				const untrustedKeys = new Set([
+					...Object.keys(instance.state.hiddenFields || {}),
+					...(instance._urlPrefilledKeys || []),
+				]);
+				const safeFormData = {};
+				for (const [k, v] of Object.entries(instance.state.formData || {})) {
+					if (typeof v === "string" && untrustedKeys.has(k)) {
+						// Neutralize Markdown link/image syntax on URL-supplied strings
+						safeFormData[k] = v.replace(/\[/g, "&#91;").replace(/\]/g, "&#93;");
+					} else {
+						safeFormData[k] = v;
+					}
+				}
 				let parsedTemplate = marked.parse(
 					renderNunjucksTemplate(
 						nunjucks,
 						safeTpl,
 						{
 							...instance.state.data,
-							...instance.state.formData,
+							...safeFormData,
 						},
 						false,
+						true,
 					),
 				);
 				if (instance.options.sanitize) {
@@ -1084,6 +1098,11 @@ class Formsmd {
 					continue;
 				}
 			}
+
+			if (!instance._urlPrefilledKeys) {
+				instance._urlPrefilledKeys = new Set();
+			}
+			instance._urlPrefilledKeys.add(name);
 
 			// Text field
 			if (
@@ -4188,8 +4207,12 @@ class Formsmd {
 		}
 
 		let syncingFromNative = false;
+		let syncingToNative = false;
 
 		const hydrateFromNative = () => {
+			if (syncingToNative) {
+				return;
+			}
 			const v = nativeInput.value;
 			if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
 				const [y, m, d] = v.split("-");
@@ -4236,9 +4259,14 @@ class Formsmd {
 			wrapper.dataset.fmdDateInvalid = hasAnyDigits && !iso ? "true" : "false";
 
 			if (nativeInput.value !== iso) {
-				nativeInput.value = iso;
-				nativeInput.dispatchEvent(new Event("input", { bubbles: true }));
-				nativeInput.dispatchEvent(new Event("change", { bubbles: true }));
+				syncingToNative = true;
+				try {
+					nativeInput.value = iso;
+					nativeInput.dispatchEvent(new Event("input", { bubbles: true }));
+					nativeInput.dispatchEvent(new Event("change", { bubbles: true }));
+				} finally {
+					syncingToNative = false;
+				}
 			}
 		};
 
@@ -4390,11 +4418,25 @@ class Formsmd {
 
 		const trigger = document.createElement("button");
 		trigger.type = "button";
+		trigger.id = `${select.id || "fmd_select"}-trigger`;
 		trigger.className = "fmd-ui-dropdown-trigger";
 		trigger.setAttribute("aria-haspopup", "listbox");
 		trigger.setAttribute("aria-expanded", "false");
 		if (select.disabled) {
 			trigger.disabled = true;
+		}
+		const fieldEl = wrapper.closest(".fmd-form-field");
+		const questionLabel = fieldEl
+			? fieldEl.querySelector("label.fmd-form-question")
+			: null;
+		if (questionLabel) {
+			if (!questionLabel.id) {
+				questionLabel.id = `${select.id || "fmd_select"}-label`;
+			}
+			trigger.setAttribute(
+				"aria-labelledby",
+				`${questionLabel.id} ${trigger.id}`,
+			);
 		}
 
 		const triggerLabel = document.createElement("span");
@@ -4417,6 +4459,9 @@ class Formsmd {
 		searchInput.type = "text";
 		searchInput.className = "fmd-ui-dropdown-search";
 		searchInput.placeholder = placeholderText;
+		searchInput.setAttribute("role", "combobox");
+		searchInput.setAttribute("aria-autocomplete", "list");
+		searchInput.setAttribute("aria-expanded", "false");
 		searchInput.setAttribute("aria-label", "Filter options");
 		searchInput.setAttribute("aria-controls", listId);
 		searchInput.setAttribute("autocomplete", "off");
@@ -4498,24 +4543,40 @@ class Formsmd {
 				return;
 			}
 			instance.closeAllDropdowns();
-			// Flip upward if near bottom of viewport or widget mount
-			const trigRect = trigger.getBoundingClientRect();
-			const boundEl = trigger.closest(".fmd-widget-mount");
-			const bottomLimit = boundEl
-				? boundEl.getBoundingClientRect().bottom
-				: window.innerHeight;
-			const spaceBelow = bottomLimit - trigRect.bottom;
-			const spaceAbove = boundEl
-				? trigRect.top - boundEl.getBoundingClientRect().top
-				: trigRect.top;
-			panel.classList.toggle(
-				"fmd-panel-flip-up",
-				spaceBelow < 240 && spaceAbove > spaceBelow,
-			);
-			wrapper.classList.add("fmd-is-open");
-			trigger.setAttribute("aria-expanded", "true");
 			searchInput.value = "";
 			renderOptions("");
+			wrapper.classList.add("fmd-is-open");
+			trigger.setAttribute("aria-expanded", "true");
+			searchInput.setAttribute("aria-expanded", "true");
+			// Flip upward if near bottom of viewport or widget mount (crossing Shadow DOM boundary if isolated)
+			const trigRect = trigger.getBoundingClientRect();
+			const rootNode =
+				typeof trigger.getRootNode === "function"
+					? trigger.getRootNode()
+					: null;
+			const boundEl =
+				trigger.closest(".fmd-widget-mount") ||
+				(rootNode &&
+				rootNode.host &&
+				typeof rootNode.host.closest === "function"
+					? rootNode.host.closest(".fmd-widget-mount")
+					: null);
+			const bottomLimit = boundEl
+				? Math.min(boundEl.getBoundingClientRect().bottom, window.innerHeight)
+				: window.innerHeight;
+			const topLimit = boundEl
+				? Math.max(boundEl.getBoundingClientRect().top, 0)
+				: 0;
+			const spaceBelow = bottomLimit - trigRect.bottom;
+			const spaceAbove = trigRect.top - topLimit;
+			const neededHeight = Math.min(
+				364,
+				Math.max(240, panel.offsetHeight || panel.scrollHeight || 358),
+			);
+			panel.classList.toggle(
+				"fmd-panel-flip-up",
+				spaceBelow < neededHeight && spaceAbove > spaceBelow,
+			);
 			setTimeout(function () {
 				searchInput.focus();
 			}, 10);
@@ -4525,6 +4586,7 @@ class Formsmd {
 			wrapper.classList.remove("fmd-is-open");
 			panel.classList.remove("fmd-panel-flip-up");
 			trigger.setAttribute("aria-expanded", "false");
+			searchInput.setAttribute("aria-expanded", "false");
 		};
 
 		trigger.addEventListener("click", function (e) {
@@ -5118,7 +5180,9 @@ class Formsmd {
 			instance.runCleanups();
 			instance._interactionListenersAttached = false;
 		}
-		instance._hasUserInput = false;
+		if (!instance._preserveFormData) {
+			instance._hasUserInput = false;
+		}
 
 		// Create and add the stylesheet to the ShadowRoot (if isolated) or <head>
 		if (isFirstInit) {

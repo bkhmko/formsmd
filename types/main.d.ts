@@ -764,7 +764,6 @@ export class Formsmd {
 	_init: (isFirstInit: boolean) => void;
 	template: string;
 	_activeMessages: any;
-	_hasUserInput: boolean;
 	/**
 	 * Register a cleanup callback invoked on re-init or destroy().
 	 *

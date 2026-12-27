@@ -15,6 +15,11 @@ let widgetSeq = 0;
 const openWidgetStack = [];
 let savedBodyOverflow = null;
 let widgetDocKeydownAttached = false;
+let widgetDocFocusinAttached = false;
+// Elements we marked `inert` behind the top-most modal (restored when it closes)
+const inertedElements = new Set();
+// Auto-triggers that fired while a modal was open; re-armed once no modal is open
+const pendingTriggerFns = new Set();
 
 const FOCUSABLE_SELECTOR =
 	'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
@@ -47,17 +52,10 @@ function getFocusableIn(dialog, mount) {
 			return;
 		}
 		root.querySelectorAll(FOCUSABLE_SELECTOR).forEach((el) => {
-			if (
-				el.closest(".fmd-d-none") ||
-				el.closest(".fmd-slide:not(.fmd-slide-active)")
-			) {
+			if (el.closest(".fmd-slide:not(.fmd-slide-active)")) {
 				return;
 			}
-			const visible =
-				el.tagName === "IFRAME" ||
-				el.offsetParent !== null ||
-				getComputedStyle(el).position === "fixed";
-			if (visible) {
+			if (isFocusCandidate(el)) {
 				results.push(el);
 			}
 		});
@@ -67,6 +65,143 @@ function getFocusableIn(dialog, mount) {
 		collectRoot(mount.shadowRoot);
 	}
 	return results;
+}
+
+function isFocusCandidate(el) {
+	if (!el || typeof el.focus !== "function") {
+		return false;
+	}
+	if (
+		el.getAttribute("tabindex") === "-1" ||
+		el.getAttribute("aria-hidden") === "true" ||
+		el.closest('[aria-hidden="true"]') ||
+		el.closest(".fmd-d-none")
+	) {
+		return false;
+	}
+	if (el.tagName === "IFRAME") {
+		return true;
+	}
+	return el.offsetParent !== null || getComputedStyle(el).position === "fixed";
+}
+
+function pickInitialFocus(contentRoot, dialog) {
+	const activeSlide = contentRoot.querySelector(
+		".fmd-slide-active, .fmd-gate-screen",
+	);
+	if (activeSlide) {
+		const candidates = activeSlide.querySelectorAll(
+			'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+		);
+		for (const el of candidates) {
+			if (isFocusCandidate(el)) {
+				return el;
+			}
+		}
+	}
+	return contentRoot.querySelector("iframe") || dialog;
+}
+
+function focusSafely(el) {
+	if (!el || typeof el.focus !== "function") {
+		return;
+	}
+	try {
+		el.focus({ preventScroll: true });
+	} catch {
+		el.focus();
+	}
+}
+
+function getTopModal() {
+	for (let i = openWidgetStack.length - 1; i >= 0; i--) {
+		if (openWidgetStack[i].isModal) {
+			return openWidgetStack[i];
+		}
+	}
+	return null;
+}
+
+// Make everything behind the top-most modal `inert`, so mouse, Tab and
+// screen readers can't reach the host page (or widgets underneath).
+function syncInertBackground() {
+	if (typeof document === "undefined" || !document.body) {
+		return;
+	}
+	const topModal = getTopModal();
+	const shouldBeInert = new Set();
+	if (topModal) {
+		for (const child of Array.from(document.body.children)) {
+			if (child === topModal.root) {
+				continue;
+			}
+			if (child.tagName === "SCRIPT" || child.tagName === "STYLE") {
+				continue;
+			}
+			shouldBeInert.add(child);
+		}
+	}
+	for (const el of Array.from(inertedElements)) {
+		if (!shouldBeInert.has(el)) {
+			el.inert = false;
+			el.removeAttribute("inert");
+			inertedElements.delete(el);
+		}
+	}
+	for (const el of shouldBeInert) {
+		if (!inertedElements.has(el) && !el.hasAttribute("inert")) {
+			el.inert = true;
+			el.setAttribute("inert", "");
+			inertedElements.add(el);
+		}
+	}
+}
+
+function syncWidgetStackSideEffects() {
+	syncBodyScrollLock();
+	syncInertBackground();
+	if (!getTopModal() && pendingTriggerFns.size > 0) {
+		const fns = Array.from(pendingTriggerFns);
+		pendingTriggerFns.clear();
+		// Let the closing animation finish before re-firing a deferred trigger
+		setTimeout(() => fns.forEach((fn) => fn()), 400);
+	}
+}
+
+// Safety net for the modal focus trap: if focus lands anywhere outside the
+// top-most modal (e.g. tabbing out of an isolated iframe, which the parent
+// keydown handler never sees), pull it back into the dialog.
+function handleWidgetDocFocusin(e) {
+	const topModal = getTopModal();
+	if (!topModal || !topModal.root.isConnected) {
+		return;
+	}
+	const target = e.target;
+	if (target === window || target === document) {
+		return;
+	}
+	if (topModal.root.contains(target)) {
+		return;
+	}
+	if (
+		topModal.mount &&
+		topModal.mount.shadowRoot &&
+		topModal.mount.shadowRoot.contains(target)
+	) {
+		return;
+	}
+	// Only reclaim focus from host content we put behind the modal. Overlays
+	// appended later (Google Picker, captcha challenges) must stay usable.
+	let fromBackground = false;
+	for (const el of inertedElements) {
+		if (el.contains(target)) {
+			fromBackground = true;
+			break;
+		}
+	}
+	if (fromBackground) {
+		focusSafely(topModal.closeBtn || topModal.dialog);
+	}
 }
 
 function escapeHtmlAttr(val) {
@@ -108,7 +243,7 @@ function handleWidgetDocKeydown(e) {
 	const top = openWidgetStack[openWidgetStack.length - 1];
 	if (!top || !top.root.isConnected) {
 		openWidgetStack.pop();
-		syncBodyScrollLock();
+		syncWidgetStackSideEffects();
 		return;
 	}
 
@@ -178,6 +313,10 @@ function createWidget(FormsmdClass, mode, template, options) {
 	if (!widgetDocKeydownAttached && typeof document !== "undefined") {
 		document.addEventListener("keydown", handleWidgetDocKeydown);
 		widgetDocKeydownAttached = true;
+	}
+	if (!widgetDocFocusinAttached && typeof document !== "undefined") {
+		document.addEventListener("focusin", handleWidgetDocFocusin);
+		widgetDocFocusinAttached = true;
 	}
 
 	const opts = options || {};
@@ -253,7 +392,11 @@ function createWidget(FormsmdClass, mode, template, options) {
 		launcherBtn.textContent = buttonText;
 		launcherBtn.setAttribute("aria-expanded", "false");
 		if (opts.buttonColor) {
-			launcherBtn.style.backgroundColor = opts.buttonColor;
+			launcherBtn.style.setProperty(
+				"background-color",
+				String(opts.buttonColor),
+				"important",
+			);
 		}
 		root.appendChild(launcherBtn);
 	} else if (isPopover) {
@@ -266,7 +409,11 @@ function createWidget(FormsmdClass, mode, template, options) {
 			'<span class="fmd-widget-popover-icon fmd-widget-popover-icon-open" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>' +
 			'<span class="fmd-widget-popover-icon fmd-widget-popover-icon-close" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>';
 		if (opts.buttonColor) {
-			launcherBtn.style.backgroundColor = opts.buttonColor;
+			launcherBtn.style.setProperty(
+				"background-color",
+				String(opts.buttonColor),
+				"important",
+			);
 		}
 		root.appendChild(launcherBtn);
 	}
@@ -428,9 +575,14 @@ function createWidget(FormsmdClass, mode, template, options) {
 			baseStyle.textContent =
 				":host{all:initial;display:block;width:100%;height:100%;box-sizing:border-box;}.fmd-shadow-host{width:100%;height:100%;box-sizing:border-box;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;}";
 			shadow.appendChild(baseStyle);
+			// Recreate the widget's class chain inside the shadow tree, so selectors
+			// like `.fmd-widget-popover .fmd-widget-mount .fmd-root-inline` still match.
+			const shadowScope = document.createElement("div");
+			shadowScope.className = `fmd-shadow-scope fmd-widget-${mode} fmd-widget-pos-${position}`;
 			const shadowHost = document.createElement("div");
-			shadowHost.className = "fmd-shadow-host";
-			shadow.appendChild(shadowHost);
+			shadowHost.className = "fmd-widget-mount fmd-shadow-host";
+			shadowScope.appendChild(shadowHost);
+			shadow.appendChild(shadowScope);
 			targetMount = shadowHost;
 		}
 
@@ -454,6 +606,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 		root,
 		dialog,
 		mount,
+		closeBtn,
 		isModal,
 		close: () => close(),
 	};
@@ -463,7 +616,19 @@ function createWidget(FormsmdClass, mode, template, options) {
 		if (idx !== -1) {
 			openWidgetStack.splice(idx, 1);
 		}
-		syncBodyScrollLock();
+		syncWidgetStackSideEffects();
+	};
+
+	const restoreFocus = () => {
+		const restoreTarget =
+			previousFocusEl &&
+			previousFocusEl.isConnected &&
+			!root.contains(previousFocusEl)
+				? previousFocusEl
+				: launcherBtn && launcherBtn.isConnected
+					? launcherBtn
+					: null;
+		focusSafely(restoreTarget);
 	};
 
 	const open = () => {
@@ -489,34 +654,30 @@ function createWidget(FormsmdClass, mode, template, options) {
 				launcherBtn.setAttribute("aria-label", "Close form");
 			}
 		}
-		removeFromStack();
-		openWidgetStack.push(stackEntry);
-		syncBodyScrollLock();
+		const idxInStack = openWidgetStack.indexOf(stackEntry);
+		if (idxInStack !== -1) {
+			openWidgetStack.splice(idxInStack, 1);
+		}
+		// A non-modal widget opened while a modal is up sits *below* that modal:
+		// it must not steal focus or swallow the modal's Escape.
+		const coveredByModal = !isModal && Boolean(getTopModal());
+		if (coveredByModal) {
+			const firstModalIdx = openWidgetStack.findIndex((w) => w.isModal);
+			openWidgetStack.splice(firstModalIdx, 0, stackEntry);
+		} else {
+			openWidgetStack.push(stackEntry);
+		}
+		syncWidgetStackSideEffects();
 
 		// Move keyboard focus into the opened dialog (Shadow DOM & iframe aware)
-		setTimeout(() => {
-			if (!isOpen || !dialog.isConnected) {
-				return;
-			}
-			const contentRoot = mount.shadowRoot || dialog;
-			const activeSlide = contentRoot.querySelector(
-				".fmd-slide-active, .fmd-gate-screen",
-			);
-			const focusTarget =
-				(activeSlide &&
-					activeSlide.querySelector(
-						'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-					)) ||
-				contentRoot.querySelector("iframe") ||
-				dialog;
-			if (focusTarget && typeof focusTarget.focus === "function") {
-				try {
-					focusTarget.focus({ preventScroll: true });
-				} catch {
-					focusTarget.focus();
+		if (!coveredByModal) {
+			setTimeout(() => {
+				if (!isOpen || !dialog.isConnected) {
+					return;
 				}
-			}
-		}, 30);
+				focusSafely(pickInitialFocus(mount.shadowRoot || dialog, dialog));
+			}, 30);
+		}
 
 		if (typeof opts.onOpen === "function") {
 			opts.onOpen();
@@ -539,19 +700,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 		removeFromStack();
 
 		// Restore focus to the element that triggered the widget
-		const restoreTarget =
-			previousFocusEl && previousFocusEl.isConnected
-				? previousFocusEl
-				: launcherBtn && launcherBtn.isConnected
-					? launcherBtn
-					: null;
-		if (restoreTarget && typeof restoreTarget.focus === "function") {
-			try {
-				restoreTarget.focus({ preventScroll: true });
-			} catch {
-				restoreTarget.focus();
-			}
-		}
+		restoreFocus();
 
 		if (typeof opts.onClose === "function") {
 			opts.onClose();
@@ -579,7 +728,9 @@ function createWidget(FormsmdClass, mode, template, options) {
 		launcherBtn.addEventListener("click", toggle);
 	}
 
+	let fireTriggerRef = null;
 	const clearTriggers = () => {
+		pendingTriggerFns.delete(fireTriggerRef);
 		while (triggerCleanups.length > 0) {
 			const fn = triggerCleanups.pop();
 			try {
@@ -601,8 +752,14 @@ function createWidget(FormsmdClass, mode, template, options) {
 			window.removeEventListener("message", iframeMsgHandler);
 			iframeMsgHandler = null;
 		}
+		const wasOpen = isOpen;
 		isOpen = false;
+		pendingTriggerFns.delete(fireTriggerRef);
+		root.classList.remove("fmd-widget-is-open");
 		removeFromStack();
+		if (wasOpen) {
+			restoreFocus();
+		}
 		if (formsmdInstance && typeof formsmdInstance.destroy === "function") {
 			formsmdInstance.destroy();
 		}
@@ -627,11 +784,13 @@ function createWidget(FormsmdClass, mode, template, options) {
 		}
 
 		const fireTrigger = () => {
-			if (alreadyTriggered || isOpen) {
+			if (alreadyTriggered || isOpen || !root.isConnected) {
 				return;
 			}
-			// Avoid stacking a triggered modal over another already-open modal
-			if (isModal && openWidgetStack.some((w) => w.isModal)) {
+			// Never pop a triggered widget over (or invisibly under) an open modal:
+			// defer it and re-fire once that modal closes.
+			if (getTopModal()) {
+				pendingTriggerFns.add(fireTrigger);
 				return;
 			}
 			alreadyTriggered = true;
@@ -645,6 +804,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 			clearTriggers();
 			open();
 		};
+		fireTriggerRef = fireTrigger;
 
 		const triggers = [];
 		if (Array.isArray(opts.trigger)) {

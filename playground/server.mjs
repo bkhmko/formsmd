@@ -73,20 +73,39 @@ const serveStatic = (req, res, urlPath) => {
 			: urlPath === "/builder" || urlPath === "/builder/"
 				? "playground/builder.html"
 				: urlPath.slice(1);
-	const file = path.resolve(repoRoot, rel);
+	const requested = path.resolve(repoRoot, rel);
+	const notFound = () => res.writeHead(404).end("Not found");
+	if (!fs.existsSync(requested)) {
+		return notFound();
+	}
+	// Resolve symlinks and the on-disk letter case (macOS/Windows file systems
+	// are case-insensitive, so /playground/SUBMISSIONS.JSON is the same file).
+	let file;
+	try {
+		file = fs.realpathSync.native(requested);
+	} catch {
+		return notFound();
+	}
+	const realRoot = fs.realpathSync.native(repoRoot);
+	const realStore = fs.existsSync(store)
+		? fs.realpathSync.native(store)
+		: store;
+	const lower = (v) => v.toLowerCase();
 	const allowed = ["dist", "playground"].some((d) =>
-		file.startsWith(path.join(repoRoot, d) + path.sep),
+		lower(file).startsWith(lower(path.join(realRoot, d) + path.sep)),
 	);
-	const ext = path.extname(file);
+	const ext = lower(path.extname(file));
+	const base = lower(path.basename(file));
 	if (
 		!allowed ||
-		file === store ||
+		lower(file) === lower(realStore) ||
+		base === "submissions.json" ||
+		base.startsWith(".") ||
 		ext === ".mjs" ||
-		!fs.existsSync(file) ||
+		ext === ".cjs" ||
 		fs.statSync(file).isDirectory()
 	) {
-		res.writeHead(404).end("Not found");
-		return;
+		return notFound();
 	}
 	const headers = {
 		"Content-Type": types[ext] || "application/octet-stream",
@@ -192,23 +211,32 @@ ${rows || "<p>No submissions yet.</p>"}
 </body></html>`);
 };
 
+// Browsers send Origin (or at least Referer) on cross-site POSTs. Only accept
+// POSTs from this machine, so another site can't write to or wipe the store.
+const isLocalOrigin = (val) =>
+	/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(val);
+const isForeignPost = (req) => {
+	const origin = req.headers.origin || "";
+	const referer = req.headers.referer || "";
+	if (origin) {
+		// Sandboxed iframes (srcdoc test widgets) send the literal "null"
+		return origin !== "null" && !isLocalOrigin(origin);
+	}
+	return Boolean(referer) && !isLocalOrigin(referer);
+};
+
 http
 	.createServer(async (req, res) => {
 		const url = new URL(req.url, "http://localhost");
 		try {
+			if (req.method === "POST" && isForeignPost(req)) {
+				return json(res, 403, {
+					errors: [{ message: "Forbidden origin" }],
+				});
+			}
 			if (req.method === "POST" && url.pathname === "/api/submit")
 				return await handleSubmit(req, res);
 			if (req.method === "POST" && url.pathname === "/api/clear") {
-				const origin = req.headers.origin || "";
-				const referer = req.headers.referer || "";
-				const isLocalOrigin = (val) =>
-					/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(val);
-				if (
-					(origin && !isLocalOrigin(origin)) ||
-					(!origin && referer && !isLocalOrigin(referer))
-				) {
-					return json(res, 403, { error: "Forbidden origin" });
-				}
 				fs.rmSync(store, { force: true });
 				return json(res, 200, { ok: true });
 			}
@@ -220,11 +248,15 @@ http
 				} catch {
 					payload = {};
 				}
+				if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+					payload = {};
+				}
 				const answer = String(payload.answer || "").trim();
 				const snippet = answer.length > 70 ? `${answer.slice(0, 67)}…` : answer;
 				const followupQuestion = snippet
 					? `You wrote "${snippet}" — what's one specific example or story behind that?`
-					: payload.defaultQuestion || "Could you tell us a bit more?";
+					: String(payload.defaultQuestion || "") ||
+						"Could you tell us a bit more?";
 				return json(res, 200, { followupQuestion });
 			}
 			if (req.method === "GET" && url.pathname === "/api/data") {

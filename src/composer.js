@@ -5,6 +5,37 @@ const { placeholdersAndCallingCodes } = require("./phone-numbers");
 const { getDefaultSettings } = require("./settings-parse");
 const { translations } = require("./translations");
 
+function escapeComposerParam(val) {
+	// Escape literal pipes, but keep the ones inside recall/template tags
+	// ({$ name | fallback $}, {{ ... }}, {% ... %}) which the parser handles.
+	return String(val ?? "")
+		.replace(/\r?\n/g, " ")
+		.split(/(\{\$[\s\S]*?\$\}|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\})/)
+		.map((part, i) => (i % 2 === 1 ? part : part.replace(/\|/g, "&#124;")))
+		.join("");
+}
+
+function escapeComposerListItem(val) {
+	return escapeComposerParam(val).replace(/,/g, "%2C");
+}
+
+function escapeComposerSingleLine(val) {
+	return String(val ?? "").replace(/\r?\n/g, " ");
+}
+
+function escapeComposerBlock(val) {
+	return String(val ?? "")
+		.split(/\r?\n/)
+		.map((line) => {
+			const t = line.trim();
+			if (t.startsWith("#!") || /^-{3,}$/.test(t) || t.startsWith("->")) {
+				return `\\${line}`;
+			}
+			return line;
+		})
+		.join("\n");
+}
+
 /**
  * Get the shared form field params.
  *
@@ -16,9 +47,13 @@ function composeSharedFieldParams(params, formDelimiter) {
 	const sharedParams = [];
 
 	// Add the shared params
-	sharedParams.push(`\t${formDelimiter}question = ${params.question}`);
+	sharedParams.push(
+		`\t${formDelimiter}question = ${escapeComposerParam(params.question)}`,
+	);
 	if (params.description !== undefined) {
-		sharedParams.push(`\t${formDelimiter}description = ${params.description}`);
+		sharedParams.push(
+			`\t${formDelimiter}description = ${escapeComposerParam(params.description)}`,
+		);
 	}
 	if (params.fieldSize === "sm") {
 		sharedParams.push(`\t${formDelimiter}fieldSize = ${params.fieldSize}`);
@@ -708,7 +743,7 @@ class Composer {
 			);
 		}
 
-		const escapeComma = (str) => String(str).replace(/,/g, "%2C");
+		const escapeComma = (str) => escapeComposerListItem(str);
 		const optionsString = params.options
 			.map((option) => {
 				if (typeof option === "string") {
@@ -787,8 +822,8 @@ class Composer {
 			`${name}${params.required ? "*" : ""} = ChoiceInput(`,
 		].concat(composeSharedFieldParams(params, formDelimiter));
 
-		// Add the other params (escape literal commas in choice labels so parser doesn't split them)
-		const escapeChoiceComma = (str) => String(str).replace(/,/g, "%2C");
+		// Add the other params (escape literal commas and pipes in choice labels)
+		const escapeChoiceComma = (str) => escapeComposerListItem(str);
 		const choicesString = params.choices
 			.map((choice) => {
 				if (typeof choice === "string") {
@@ -907,8 +942,8 @@ class Composer {
 			`${name}${params.required ? "*" : ""} = PictureChoice(`,
 		].concat(composeSharedFieldParams(params, formDelimiter));
 
-		// Add the other params (escape literal commas so parser doesn't split labels)
-		const escapePicComma = (str) => String(str).replace(/,/g, "%2C");
+		// Add the other params (escape literal commas and pipes so parser doesn't split labels)
+		const escapePicComma = (str) => escapeComposerListItem(str);
 		const choicesString = params.choices
 			.map((choice) => {
 				const baseChoice =
@@ -1573,7 +1608,7 @@ class Composer {
 				: "";
 		const extra = [];
 		if (params.choices !== undefined) {
-			const esc = (str) => String(str).replace(/,/g, "%2C");
+			const esc = (str) => escapeComposerListItem(str);
 			const formatted = params.choices
 				.map((c) =>
 					typeof c === "string" ? esc(c) : `"${esc(c.value)}" ${esc(c.label)}`,
@@ -1606,7 +1641,7 @@ class Composer {
 				? `${this.settings.formDelimiter} `
 				: "";
 		const extra = [];
-		const esc = (str) => String(str).replace(/,/g, "%2C");
+		const esc = (str) => escapeComposerListItem(str);
 		if (params.rows !== undefined) {
 			const formatted = params.rows
 				.map((r) =>
@@ -2100,7 +2135,9 @@ class Composer {
 			templateChunks.push(instance.settings.slideDelimiter);
 		}
 		if (params.buttonText !== undefined) {
-			templateChunks.push(`-> start -> ${params.buttonText}`);
+			templateChunks.push(
+				`-> start -> ${escapeComposerSingleLine(params.buttonText)}`,
+			);
 		} else {
 			templateChunks.push("-> start");
 		}
@@ -2153,7 +2190,9 @@ class Composer {
 			templateChunks.push(instance.settings.slideDelimiter);
 		}
 		if (params.redirectUrl !== undefined) {
-			templateChunks.push(`-> end -> ${params.redirectUrl}`);
+			templateChunks.push(
+				`-> end -> ${escapeComposerSingleLine(params.redirectUrl)}`,
+			);
 		} else {
 			templateChunks.push("-> end");
 		}
@@ -2229,12 +2268,13 @@ class Composer {
 		if (!params) {
 			params = {};
 		}
+		const safeContent = escapeComposerBlock(content);
 		const attrs = composeAttrs(params);
 		let result = "";
 		if (attrs.length > 0) {
-			result = `\n[${attrs.join(" ")}]\n${content}\n`;
+			result = `\n[${attrs.join(" ")}]\n${safeContent}\n`;
 		} else {
-			result = `\n${content}\n`;
+			result = `\n${safeContent}\n`;
 		}
 		instance.template += result;
 		return result;
@@ -2253,12 +2293,13 @@ class Composer {
 		if (!params) {
 			params = {};
 		}
+		const safeContent = escapeComposerSingleLine(content);
 		const attrs = composeAttrs(params);
 		let result = "";
 		if (attrs.length > 0) {
-			result = `\n# [${attrs.join(" ")}] ${content}\n`;
+			result = `\n# [${attrs.join(" ")}] ${safeContent}\n`;
 		} else {
-			result = `\n# ${content}\n`;
+			result = `\n# ${safeContent}\n`;
 		}
 		instance.template += result;
 		return result;

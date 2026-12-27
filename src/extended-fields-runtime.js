@@ -216,6 +216,16 @@ function initRankingFields(instance, saved) {
 				return;
 			}
 
+			const syncVisualIndices = () => {
+				const items = Array.from(list.querySelectorAll(".fmd-ranking-item"));
+				items.forEach((li, idx) => {
+					const sel = li.querySelector(".fmd-ranking-select");
+					if (sel) {
+						sel.value = String(idx + 1);
+					}
+				});
+			};
+
 			const syncOrder = (save) => {
 				const items = Array.from(list.querySelectorAll(".fmd-ranking-item"));
 				const values = items.map((li, idx) => {
@@ -237,8 +247,10 @@ function initRankingFields(instance, saved) {
 				}
 			};
 
-			// Restore saved ranking order
-			if (saved && Array.isArray(saved[name])) {
+			// Restore saved ranking order (only commit formData if previously saved)
+			let hasSavedRanking = false;
+			if (saved && Array.isArray(saved[name]) && saved[name].length > 0) {
+				hasSavedRanking = true;
 				const byVal = new Map();
 				list.querySelectorAll(".fmd-ranking-item").forEach((li) => {
 					byVal.set(li.getAttribute("data-fmd-rank-value"), li);
@@ -338,7 +350,12 @@ function initRankingFields(instance, saved) {
 				}
 			});
 
-			syncOrder(false);
+			instance.state.fieldTypes[name] = "ranking";
+			if (hasSavedRanking) {
+				syncOrder(false);
+			} else {
+				syncVisualIndices();
+			}
 		});
 }
 
@@ -1549,11 +1566,29 @@ function initSchedulingFields(instance, saved) {
 				}
 			};
 
+			let isBookingInFlight = false;
+			const setPickerDisabled = (disabled) => {
+				field
+					.querySelectorAll(".fmd-schedule-date-btn, .fmd-schedule-slot-btn")
+					.forEach((b) => {
+						b.disabled = disabled;
+					});
+			};
+
 			const executeLiveBooking = async () => {
-				if (!chosenDate || !chosenTime || !hasLiveBooking) {
+				if (
+					!chosenDate ||
+					!chosenTime ||
+					!hasLiveBooking ||
+					isBookingInFlight
+				) {
 					return;
 				}
 				const reqId = ++bookingSeq;
+				const bookDate = chosenDate;
+				const bookTime = chosenTime;
+				isBookingInFlight = true;
+				setPickerDisabled(true);
 				if (confirmBookBtn) {
 					confirmBookBtn.disabled = true;
 					confirmBookBtn.textContent = "Booking…";
@@ -1562,8 +1597,8 @@ function initSchedulingFields(instance, saved) {
 					let bookingRes = null;
 					if (typeof schedOpts.bookSlot === "function") {
 						bookingRes = await schedOpts.bookSlot({
-							date: chosenDate,
-							time: chosenTime,
+							date: bookDate,
+							time: bookTime,
 							timezone: tz,
 							duration: durationMin,
 							fieldName: name,
@@ -1576,8 +1611,8 @@ function initSchedulingFields(instance, saved) {
 								...(instance.options.postHeaders || {}),
 							},
 							body: JSON.stringify({
-								date: chosenDate,
-								time: chosenTime,
+								date: bookDate,
+								time: bookTime,
 								timezone: tz,
 								duration: durationMin,
 								field: name,
@@ -1594,7 +1629,7 @@ function initSchedulingFields(instance, saved) {
 					if (bookingRes && bookingRes.error) {
 						throw new Error(String(bookingRes.error));
 					}
-					let val = `${chosenDate} · ${chosenTime} (${tz})`;
+					let val = `${bookDate} · ${bookTime} (${tz})`;
 					if (bookingRes && bookingRes.bookingId) {
 						val = `${val} · Ref ${bookingRes.bookingId}`;
 					}
@@ -1617,6 +1652,11 @@ function initSchedulingFields(instance, saved) {
 						(err && err.message) ||
 							"Could not book that slot. Please try another.",
 					);
+				} finally {
+					if (reqId === bookingSeq) {
+						isBookingInFlight = false;
+						setPickerDisabled(false);
+					}
 				}
 			};
 
@@ -1625,6 +1665,9 @@ function initSchedulingFields(instance, saved) {
 			}
 
 			const updateSelection = (save) => {
+				if (isBookingInFlight) {
+					return;
+				}
 				if (!chosenDate || !chosenTime) {
 					if (confirmBookBtn) {
 						confirmBookBtn.classList.add("fmd-d-none");
