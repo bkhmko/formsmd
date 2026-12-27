@@ -4,6 +4,7 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>Form Studio — Visual Form Builder</title>
+		<link rel="icon" href="data:," />
 		<link rel="stylesheet" href="/dist/css/formsmd.min.css" />
 		<link rel="stylesheet" href="/playground/builder.css" />
 		<script src="/dist/js/composer.bundle.min.js"></script>
@@ -50,6 +51,54 @@
 						<option value="event">Event RSVP + Scheduling</option>
 						<option value="blank">Blank Form</option>
 					</select>
+					<div class="topbar-history" role="group" aria-label="Undo and redo">
+						<button
+							type="button"
+							id="btn-undo"
+							class="tb-icon-btn"
+							title="Undo (⌘Z / Ctrl+Z)"
+							aria-label="Undo"
+							disabled
+						>
+							<svg
+								width="15"
+								height="15"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2.1"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M9 14 4 9l5-5" />
+								<path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+							</svg>
+						</button>
+						<button
+							type="button"
+							id="btn-redo"
+							class="tb-icon-btn"
+							title="Redo (⇧⌘Z / Ctrl+Y)"
+							aria-label="Redo"
+							disabled
+						>
+							<svg
+								width="15"
+								height="15"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2.1"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="m15 14 5-5-5-5" />
+								<path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+							</svg>
+						</button>
+					</div>
 				</div>
 
 				<div class="topbar-center">

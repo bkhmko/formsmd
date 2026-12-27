@@ -876,6 +876,130 @@
 	let cachedExportTemplate = null;
 	let lastModalTrigger = null;
 
+	/* ============================================================================
+	 * Undo / Redo History Stack
+	 * ========================================================================== */
+
+	const MAX_HISTORY = 100;
+	let historyStack = [{ stateJson: JSON.stringify(state), selectedSlideId }];
+	let historyIndex = 0;
+	let historyTimer = null;
+	let isApplyingHistory = false;
+
+	function updateHistoryButtons() {
+		const undoBtn = document.getElementById("btn-undo");
+		const redoBtn = document.getElementById("btn-redo");
+		const hasPending =
+			historyTimer !== null &&
+			JSON.stringify(state) !== historyStack[historyIndex].stateJson;
+		if (undoBtn) {
+			undoBtn.disabled = historyIndex <= 0 && !hasPending;
+		}
+		if (redoBtn) {
+			redoBtn.disabled = historyIndex >= historyStack.length - 1;
+		}
+	}
+
+	function recordHistory() {
+		if (isApplyingHistory) {
+			return;
+		}
+		if (historyTimer) {
+			clearTimeout(historyTimer);
+			historyTimer = null;
+		}
+		const stateJson = JSON.stringify(state);
+		const current = historyStack[historyIndex];
+		if (current && current.stateJson === stateJson) {
+			updateHistoryButtons();
+			return;
+		}
+		if (historyIndex < historyStack.length - 1) {
+			historyStack.length = historyIndex + 1;
+		}
+		historyStack.push({ stateJson, selectedSlideId });
+		if (historyStack.length > MAX_HISTORY) {
+			historyStack.shift();
+		} else {
+			historyIndex += 1;
+		}
+		updateHistoryButtons();
+	}
+
+	function scheduleHistoryCommit() {
+		if (isApplyingHistory) {
+			return;
+		}
+		if (historyTimer) {
+			clearTimeout(historyTimer);
+		}
+		updateHistoryButtons();
+		historyTimer = setTimeout(() => {
+			historyTimer = null;
+			recordHistory();
+		}, 400);
+	}
+
+	function flushPendingHistory() {
+		if (historyTimer) {
+			clearTimeout(historyTimer);
+			historyTimer = null;
+			recordHistory();
+		}
+	}
+
+	function applyHistoryEntry(entry, statusLabel) {
+		isApplyingHistory = true;
+		if (previewTimer) {
+			clearTimeout(previewTimer);
+			previewTimer = null;
+		}
+		try {
+			state = JSON.parse(entry.stateJson);
+			const exists = state.slides.some((s) => s.id === entry.selectedSlideId);
+			selectedSlideId = exists
+				? entry.selectedSlideId
+				: state.slides[0]
+					? state.slides[0].id
+					: null;
+			syncTopbarTitle();
+			renderSlideList();
+			renderInspector();
+			renderPreviewNow();
+			saveDraft();
+			const syncEl = document.getElementById("status-sync");
+			if (syncEl && statusLabel) {
+				syncEl.textContent = statusLabel;
+			}
+		} finally {
+			isApplyingHistory = false;
+			updateHistoryButtons();
+		}
+	}
+
+	function undo() {
+		flushPendingHistory();
+		if (historyIndex <= 0) {
+			return false;
+		}
+		historyIndex -= 1;
+		applyHistoryEntry(historyStack[historyIndex], "Undone");
+		return true;
+	}
+
+	function redo() {
+		if (historyTimer) {
+			clearTimeout(historyTimer);
+			historyTimer = null;
+		}
+		if (historyIndex >= historyStack.length - 1) {
+			return false;
+		}
+		historyIndex += 1;
+		applyHistoryEntry(historyStack[historyIndex], "Redone");
+		return true;
+	}
+
 	function saveDraft() {
 		try {
 			localStorage.setItem(DRAFT_KEY, JSON.stringify(state));
@@ -1608,8 +1732,11 @@
 		}
 	}
 
-	function schedulePreview() {
+	function schedulePreview(opts) {
 		saveDraft();
+		if (!opts || !opts.skipHistory) {
+			scheduleHistoryCommit();
+		}
 		const syncEl = document.getElementById("status-sync");
 		if (syncEl) {
 			syncEl.textContent = "Updating…";
@@ -1866,10 +1993,12 @@
 		if (clampedTo === fromIdx) {
 			return;
 		}
+		flushPendingHistory();
 		const [moved] = state.slides.splice(fromIdx, 1);
 		state.slides.splice(clampedTo, 0, moved);
+		recordHistory();
 		renderSlideList();
-		schedulePreview();
+		schedulePreview({ skipHistory: true });
 	}
 
 	function duplicateSlide(idx) {
@@ -1877,6 +2006,7 @@
 		if (!orig) {
 			return;
 		}
+		flushPendingHistory();
 		const copy = JSON.parse(JSON.stringify(orig));
 		copy.id = uid();
 		if (copy.name) {
@@ -1884,36 +2014,31 @@
 		}
 		state.slides.splice(idx + 1, 0, copy);
 		selectedSlideId = copy.id;
+		recordHistory();
 		renderSlideList();
 		renderInspector();
-		schedulePreview();
+		schedulePreview({ skipHistory: true });
 	}
 
 	function deleteSlide(idx) {
 		if (state.slides.length <= 1) {
 			return;
 		}
-		const prevState = JSON.parse(JSON.stringify(state));
-		const prevSelected = selectedSlideId;
+		flushPendingHistory();
 		state.slides.splice(idx, 1);
 		const next = state.slides[Math.min(idx, state.slides.length - 1)];
 		selectedSlideId = next ? next.id : null;
+		recordHistory();
 		renderSlideList();
 		renderInspector();
-		schedulePreview();
+		schedulePreview({ skipHistory: true });
 		showToast("Slide deleted.", {
-			undoFn: () => {
-				state = prevState;
-				selectedSlideId = prevSelected;
-				renderSlideList();
-				renderInspector();
-				renderPreviewNow();
-				saveDraft();
-			},
+			undoFn: () => undo(),
 		});
 	}
 
 	function addSlideOfType(type) {
+		flushPendingHistory();
 		const sl = createDefaultSlide(type, state.slides);
 		if (type === "welcome") {
 			const [, wMax] = getSectionBounds(0);
@@ -1948,6 +2073,8 @@
 			state.slides.splice(insertAt, 0, sl);
 		}
 		selectedSlideId = sl.id;
+		recordHistory();
+		saveDraft();
 		setInspectorTab("slide");
 		renderSlideList();
 		renderInspector();
@@ -3400,6 +3527,7 @@
 				(v) => {
 					s.password = v;
 					saveDraft();
+					scheduleHistoryCommit();
 				},
 				{ placeholder: "Leave blank for open access" },
 			),
@@ -3409,6 +3537,7 @@
 				(v) => {
 					s.closeAfter = v;
 					saveDraft();
+					scheduleHistoryCommit();
 				},
 				{
 					placeholder: "2027-01-01T00:00:00Z",
@@ -3726,11 +3855,11 @@
 		if (!val) {
 			return;
 		}
-		const prevState = JSON.parse(JSON.stringify(state));
-		const prevSelected = selectedSlideId;
+		flushPendingHistory();
 		state = createPreset(val);
 		selectedSlideId = state.slides[0] ? state.slides[0].id : null;
 		e.target.value = "";
+		recordHistory();
 		syncTopbarTitle();
 		setInspectorTab("slide");
 		renderSlideList();
@@ -3738,17 +3867,16 @@
 		renderPreviewNow();
 		saveDraft();
 		showToast(`Loaded "${state.settings.title}" template.`, {
-			undoFn: () => {
-				state = prevState;
-				selectedSlideId = prevSelected;
-				syncTopbarTitle();
-				setInspectorTab("slide");
-				renderSlideList();
-				renderInspector();
-				renderPreviewNow();
-				saveDraft();
-			},
+			undoFn: () => undo(),
 		});
+	});
+
+	document.getElementById("btn-undo").addEventListener("click", () => {
+		undo();
+	});
+
+	document.getElementById("btn-redo").addEventListener("click", () => {
+		redo();
 	});
 
 	document.querySelectorAll("[data-device]").forEach((btn) => {
@@ -3879,8 +4007,10 @@
 						);
 						return;
 					}
+					flushPendingHistory();
 					state = normalized;
 					selectedSlideId = state.slides[0].id;
+					recordHistory();
 					syncTopbarTitle();
 					setInspectorTab("slide");
 					renderSlideList();
@@ -3889,6 +4019,7 @@
 					saveDraft();
 					showToast(
 						`Imported "${state.settings.title}" (${state.slides.length} slides).`,
+						{ undoFn: () => undo() },
 					);
 				} catch {
 					showToast("Could not parse JSON file.", { isError: true });
@@ -3972,43 +4103,67 @@
 		});
 	});
 
-	// Capture-phase Escape & focus trap for builder modals so Escape only closes the topmost layer
+	// Capture-phase shortcuts: modal Escape/focus-trap + global Cmd/Ctrl+Z undo & redo
 	window.addEventListener(
 		"keydown",
 		(e) => {
 			const openM = getOpenModal();
-			if (!openM) {
-				return;
-			}
-			if (e.key === "Escape") {
-				e.preventDefault();
-				e.stopPropagation();
-				closeModal(openM.id);
-				return;
-			}
-			if (e.key === "Tab") {
-				const focusables = Array.from(
-					openM.querySelectorAll(MODAL_FOCUSABLE),
-				).filter((elNode) => elNode.offsetParent !== null);
-				if (focusables.length === 0) {
+			if (openM) {
+				if (e.key === "Escape") {
+					e.preventDefault();
+					e.stopPropagation();
+					closeModal(openM.id);
 					return;
 				}
-				const first = focusables[0];
-				const last = focusables[focusables.length - 1];
-				if (e.shiftKey) {
-					if (
-						document.activeElement === first ||
+				if (e.key === "Tab") {
+					const focusables = Array.from(
+						openM.querySelectorAll(MODAL_FOCUSABLE),
+					).filter((elNode) => elNode.offsetParent !== null);
+					if (focusables.length === 0) {
+						return;
+					}
+					const first = focusables[0];
+					const last = focusables[focusables.length - 1];
+					if (e.shiftKey) {
+						if (
+							document.activeElement === first ||
+							!openM.contains(document.activeElement)
+						) {
+							e.preventDefault();
+							last.focus();
+						}
+					} else if (
+						document.activeElement === last ||
 						!openM.contains(document.activeElement)
 					) {
 						e.preventDefault();
-						last.focus();
+						first.focus();
 					}
-				} else if (
-					document.activeElement === last ||
-					!openM.contains(document.activeElement)
-				) {
-					e.preventDefault();
-					first.focus();
+				}
+				return;
+			}
+
+			// Global Undo / Redo shortcuts (skip when interacting inside the live preview form or test widget)
+			if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+				const key = String(e.key || "").toLowerCase();
+				const isUndo = key === "z" && !e.shiftKey;
+				const isRedo =
+					(key === "z" && e.shiftKey) ||
+					(key === "y" && e.ctrlKey && !e.metaKey);
+				if (isUndo || isRedo) {
+					const active = document.activeElement;
+					const insidePreview =
+						active &&
+						typeof active.closest === "function" &&
+						Boolean(active.closest("#preview-mount, .fmd-widget-root"));
+					if (!insidePreview) {
+						e.preventDefault();
+						if (isUndo) {
+							undo();
+						} else {
+							redo();
+						}
+					}
 				}
 			}
 		},
@@ -4017,6 +4172,7 @@
 
 	// Initial render
 	syncTopbarTitle();
+	updateHistoryButtons();
 	renderSlideList();
 	renderInspector();
 	renderPreviewNow();
