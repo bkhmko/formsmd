@@ -1011,10 +1011,38 @@ function applyFormGating(instance, onUnlock) {
 		return false;
 	}
 
-	// Check close date
 	let isClosed = false;
 	let closedReason = "";
-	if (opts.closeAfter) {
+
+	// Check duplicate submission guard
+	if (opts.preventDuplicateSubmissions) {
+		try {
+			let idPrefix =
+				instance.state && instance.state.settings && instance.state.settings.id
+					? `${instance.state.settings.id}:`
+					: "";
+			if (!idPrefix && typeof instance._template === "string") {
+				const idMatch = instance._template.match(
+					/^\s*#!\s*id\s*=\s*([a-zA-Z][\w:.-]*)/m,
+				);
+				if (idMatch && idMatch[1]) {
+					idPrefix = `${idMatch[1]}:`;
+				}
+			}
+			const dupKey = `formsmd:${idPrefix}${window.location.hostname}${window.location.pathname}submitted`;
+			if (localStorage.getItem(dupKey) === "1") {
+				isClosed = true;
+				closedReason =
+					opts.duplicateSubmissionMessage ||
+					"You have already submitted a response to this form.";
+			}
+		} catch {
+			// Ignore storage errors
+		}
+	}
+
+	// Check close date
+	if (!isClosed && opts.closeAfter) {
 		const closeDate =
 			opts.closeAfter instanceof Date
 				? opts.closeAfter
@@ -1142,6 +1170,604 @@ function applyFormGating(instance, onUnlock) {
 	return false;
 }
 
+/* ============================================================================
+ * 7. Hidden Fields & URL Prefill Extraction
+ * ========================================================================== */
+
+/**
+ * Resolve hidden fields from template setting (`#! hidden-fields = utm_source, ref`),
+ * `options.hiddenFields` (array, key/value map, or `true` for all query params),
+ * and current `window.location.search`, populating `instance.state.hiddenFields`,
+ * `instance.state.data`, and `instance.state.formData`.
+ *
+ * @param {Object} instance
+ * @returns {Object.<string, string>}
+ */
+function resolveHiddenFields(instance) {
+	const opts = instance.options || {};
+	const settings = instance.state.settings || {};
+	const hidden = {};
+	const blocked = new Set(["__proto__", "constructor", "prototype"]);
+
+	// Collect allowed names and default values
+	const declaredNames = new Set();
+	if (typeof settings["hidden-fields"] === "string") {
+		settings["hidden-fields"]
+			.split(",")
+			.map((s) => s.trim())
+			.filter((s) => s && !blocked.has(s))
+			.forEach((s) => declaredNames.add(s));
+	}
+
+	let captureAll = false;
+	if (opts.hiddenFields === true) {
+		captureAll = true;
+	} else if (Array.isArray(opts.hiddenFields)) {
+		opts.hiddenFields
+			.map((s) => String(s || "").trim())
+			.filter((s) => s && !blocked.has(s))
+			.forEach((s) => declaredNames.add(s));
+	} else if (opts.hiddenFields && typeof opts.hiddenFields === "object") {
+		for (const [k, v] of Object.entries(opts.hiddenFields)) {
+			if (!blocked.has(k)) {
+				declaredNames.add(k);
+				if (v !== undefined && v !== null) {
+					hidden[k] = String(v);
+				}
+			}
+		}
+	}
+
+	// Overlay matching URL query parameters (supporting both bare `key` and `${id}:key`)
+	if (typeof window !== "undefined" && window.location) {
+		const urlParams = new URLSearchParams(window.location.search || "");
+		const formId = settings.id || "";
+		for (const [rawKey, val] of urlParams.entries()) {
+			let key = rawKey;
+			if (formId && rawKey.startsWith(`${formId}:`)) {
+				key = rawKey.slice(formId.length + 1);
+			}
+			if (blocked.has(key)) {
+				continue;
+			}
+			if (captureAll || declaredNames.has(key)) {
+				hidden[key] = val;
+			}
+		}
+	}
+
+	// Ensure declared hidden fields without values exist as empty string
+	for (const name of declaredNames) {
+		if (!(name in hidden)) {
+			hidden[name] = "";
+		}
+	}
+
+	instance.state.hiddenFields = hidden;
+	for (const [k, v] of Object.entries(hidden)) {
+		instance.state.data[k] = v;
+		instance.state.formData[k] = v;
+	}
+	return hidden;
+}
+
+/* ============================================================================
+ * 8. Analytics Lifecycle Hooks (Callbacks, CustomEvents & GTM dataLayer)
+ * ========================================================================== */
+
+/**
+ * Emit a structured analytics event to `options.analytics` callbacks,
+ * `window.dataLayer` (when enabled), and a `CustomEvent` on the container.
+ *
+ * @param {Object} instance
+ * @param {"start"|"question_view"|"question_answer"|"dropoff"|"submit"} eventType
+ * @param {Object} payload
+ */
+function emitAnalyticsEvent(instance, eventType, payload) {
+	const analytics =
+		instance.options && typeof instance.options.analytics === "object"
+			? instance.options.analytics
+			: null;
+	const fullPayload = {
+		formId: (instance.state.settings && instance.state.settings.id) || "",
+		timestamp: Date.now(),
+		...(payload || {}),
+	};
+
+	const callbackMap = {
+		start: "onFormStart",
+		question_view: "onQuestionView",
+		question_answer: "onQuestionAnswer",
+		dropoff: "onDropOff",
+		submit: "onSubmit",
+	};
+	const cbName = callbackMap[eventType];
+	if (analytics && cbName && typeof analytics[cbName] === "function") {
+		try {
+			analytics[cbName](fullPayload);
+		} catch (err) {
+			console.error(`[ANALYTICS] ${cbName} error:`, err);
+		}
+	}
+
+	if (
+		analytics &&
+		analytics.dataLayer &&
+		typeof window !== "undefined" &&
+		Array.isArray(window.dataLayer)
+	) {
+		try {
+			window.dataLayer.push({
+				event: `fmd_${eventType}`,
+				...fullPayload,
+			});
+		} catch {
+			// Ignore dataLayer push failures
+		}
+	}
+
+	if (
+		instance.container &&
+		typeof instance.container.dispatchEvent === "function" &&
+		typeof CustomEvent === "function"
+	) {
+		try {
+			const domEventName = `fmd:${eventType.replace(/_/g, "-")}`;
+			instance.container.dispatchEvent(
+				new CustomEvent(domEventName, { detail: fullPayload, bubbles: true }),
+			);
+		} catch {
+			// Ignore dispatch errors
+		}
+	}
+}
+
+/**
+ * Initialize analytics drop-off listener on pagehide/visibilitychange.
+ *
+ * @param {Object} instance
+ */
+function initAnalyticsTracking(instance) {
+	if (instance._analyticsBound) {
+		return;
+	}
+	instance._analyticsBound = true;
+	instance._analyticsState = {
+		startedAt: Date.now(),
+		slideEnteredAt: Date.now(),
+		started: false,
+		submitted: false,
+		dropoffSent: false,
+		lastSlideIndex: 0,
+		lastQuestion: "",
+	};
+
+	const emitDropOffIfNeeded = () => {
+		const st = instance._analyticsState;
+		if (!st || st.submitted || st.dropoffSent || !instance._hasUserInput) {
+			return;
+		}
+		st.dropoffSent = true;
+		const varKeys = new Set(Object.keys(instance.state.variables || {}));
+		const hiddenKeys = new Set(Object.keys(instance.state.hiddenFields || {}));
+		const answeredCount = Object.entries(instance.state.formData || {}).filter(
+			([k, v]) =>
+				!varKeys.has(k) &&
+				!hiddenKeys.has(k) &&
+				!k.endsWith("CountryCode") &&
+				v !== undefined &&
+				v !== null &&
+				v !== "" &&
+				!(Array.isArray(v) && v.length === 0),
+		).length;
+		emitAnalyticsEvent(instance, "dropoff", {
+			slideIndex: st.lastSlideIndex,
+			lastQuestion: st.lastQuestion,
+			answeredCount,
+			totalTimeMs: Date.now() - st.startedAt,
+		});
+	};
+
+	const onVis = () => {
+		if (document.visibilityState === "hidden") {
+			emitDropOffIfNeeded();
+		}
+	};
+
+	window.addEventListener("pagehide", emitDropOffIfNeeded);
+	document.addEventListener("visibilitychange", onVis);
+
+	if (typeof instance.registerCleanup === "function") {
+		instance.registerCleanup(() => {
+			window.removeEventListener("pagehide", emitDropOffIfNeeded);
+			document.removeEventListener("visibilitychange", onVis);
+			instance._analyticsBound = false;
+		});
+	}
+}
+
+/* ============================================================================
+ * 9. End-Screen Extras (Social Share, Copy Link, Download Response Summary)
+ * ========================================================================== */
+
+/**
+ * Build a plain-text summary of the respondent's answers using slide question labels.
+ *
+ * @param {Object} instance
+ * @returns {string}
+ */
+function buildResponseSummaryText(instance) {
+	const title =
+		(instance.state.settings && instance.state.settings.title) ||
+		"Form Response Summary";
+	const lines = [title, "=".repeat(Math.min(60, title.length)), ""];
+	lines.push(`Submitted: ${new Date().toLocaleString()}`);
+	lines.push("");
+
+	const seen = new Set();
+	instance.container.querySelectorAll(".fmd-form-field").forEach((field) => {
+		const namedEl = field.querySelector("[name]");
+		const name =
+			field.getAttribute("data-fmd-name") ||
+			(namedEl && namedEl.getAttribute("name")) ||
+			"";
+		if (!name || seen.has(name)) {
+			return;
+		}
+		seen.add(name);
+		const val = instance.state.formData[name];
+		if (
+			val === undefined ||
+			val === null ||
+			val === "" ||
+			(Array.isArray(val) && val.length === 0)
+		) {
+			return;
+		}
+		const qEl = field.querySelector(".fmd-form-question");
+		let label = name;
+		if (qEl) {
+			const clone = qEl.cloneNode(true);
+			clone
+				.querySelectorAll(".fmd-question-counter, .fmd-visually-hidden, sup")
+				.forEach((el) => el.remove());
+			label = clone.textContent.trim() || name;
+		}
+		const formatted = Array.isArray(val)
+			? val.join(", ")
+			: typeof val === "object"
+				? JSON.stringify(val)
+				: String(val);
+		lines.push(`${label}`);
+		lines.push(`  ${formatted}`);
+		lines.push("");
+	});
+
+	return lines.join("\n").trim() + "\n";
+}
+
+/**
+ * Render social share buttons, copy-link button, and/or download-summary button
+ * on end slides when configured via directives (`@@ share`, `@@ download-summary`)
+ * or `options.endScreen`.
+ *
+ * @param {Object} instance
+ */
+function initEndScreenExtras(instance) {
+	const endOpts =
+		instance.options && typeof instance.options.endScreen === "object"
+			? instance.options.endScreen
+			: {};
+
+	instance.container.querySelectorAll(".fmd-end-slide").forEach((slide) => {
+		if (slide.querySelector(".fmd-end-extras")) {
+			return;
+		}
+		const rawShare = slide.getAttribute("data-fmd-share") || "";
+		let shareList = [];
+		if (rawShare) {
+			shareList =
+				rawShare === "true"
+					? ["copy", "twitter", "linkedin", "email"]
+					: rawShare
+							.split(",")
+							.map((s) => s.trim().toLowerCase())
+							.filter(Boolean);
+		} else if (endOpts.share) {
+			shareList = Array.isArray(endOpts.share)
+				? endOpts.share.map((s) => String(s).toLowerCase())
+				: ["copy", "twitter", "linkedin", "email"];
+		}
+
+		const showDownload =
+			slide.getAttribute("data-fmd-download-summary") === "true" ||
+			Boolean(endOpts.downloadSummary);
+
+		if (shareList.length === 0 && !showDownload) {
+			return;
+		}
+
+		const extras = document.createElement("div");
+		extras.className = "fmd-end-extras";
+
+		if (showDownload) {
+			const dlBtn = document.createElement("button");
+			dlBtn.type = "button";
+			dlBtn.className = "fmd-btn fmd-end-action-btn fmd-end-download-btn";
+			dlBtn.innerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Download my responses</span>';
+			dlBtn.addEventListener("click", () => {
+				const text = buildResponseSummaryText(instance);
+				const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+				const url = URL.createObjectURL(blob);
+				const a = document.createElement("a");
+				const base =
+					(instance.state.settings && instance.state.settings.id) || "response";
+				a.href = url;
+				a.download = `${base}-summary.txt`;
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+				setTimeout(() => {
+					try {
+						URL.revokeObjectURL(url);
+					} catch {
+						// Ignore
+					}
+				}, 500);
+			});
+			extras.appendChild(dlBtn);
+		}
+
+		if (shareList.length > 0) {
+			const shareUrl =
+				endOpts.shareUrl ||
+				(typeof window !== "undefined" ? window.location.href : "");
+			const shareText =
+				endOpts.shareText ||
+				(instance.state.settings && instance.state.settings.title) ||
+				"Check out this form";
+			const encodedUrl = encodeURIComponent(shareUrl);
+			const encodedText = encodeURIComponent(shareText);
+
+			const shareBar = document.createElement("div");
+			shareBar.className = "fmd-end-share-bar";
+			shareBar.setAttribute("role", "group");
+			shareBar.setAttribute("aria-label", "Share");
+
+			for (const channel of shareList) {
+				if (channel === "copy") {
+					const copyBtn = document.createElement("button");
+					copyBtn.type = "button";
+					copyBtn.className = "fmd-btn fmd-end-action-btn fmd-end-share-copy";
+					copyBtn.textContent = "Copy link";
+					copyBtn.addEventListener("click", () => {
+						const done = () => {
+							copyBtn.textContent = "Copied!";
+							setTimeout(() => {
+								copyBtn.textContent = "Copy link";
+							}, 2000);
+						};
+						if (navigator.clipboard && navigator.clipboard.writeText) {
+							navigator.clipboard.writeText(shareUrl).then(done).catch(done);
+						} else {
+							done();
+						}
+					});
+					shareBar.appendChild(copyBtn);
+				} else if (channel === "twitter" || channel === "x") {
+					const a = document.createElement("a");
+					a.className = "fmd-btn fmd-end-action-btn";
+					a.href = `https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`;
+					a.target = "_blank";
+					a.rel = "noopener noreferrer";
+					a.textContent = "Share on X";
+					shareBar.appendChild(a);
+				} else if (channel === "linkedin") {
+					const a = document.createElement("a");
+					a.className = "fmd-btn fmd-end-action-btn";
+					a.href = `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`;
+					a.target = "_blank";
+					a.rel = "noopener noreferrer";
+					a.textContent = "LinkedIn";
+					shareBar.appendChild(a);
+				} else if (channel === "email") {
+					const a = document.createElement("a");
+					a.className = "fmd-btn fmd-end-action-btn";
+					a.href = `mailto:?subject=${encodedText}&body=${encodedUrl}`;
+					a.textContent = "Email";
+					shareBar.appendChild(a);
+				}
+			}
+			extras.appendChild(shareBar);
+		}
+
+		const grid = slide.querySelector(".fmd-grid");
+		if (grid) {
+			grid.appendChild(extras);
+		}
+	});
+}
+
+/* ============================================================================
+ * 10. Anti-Spam Providers (Cloudflare Turnstile & hCaptcha)
+ * ========================================================================== */
+
+function loadExternalScriptOnce(id, src) {
+	return new Promise((resolve, reject) => {
+		if (typeof document === "undefined") {
+			resolve();
+			return;
+		}
+		const existing = document.getElementById(id);
+		if (existing) {
+			if (existing.dataset.fmdLoaded === "1") {
+				resolve();
+			} else {
+				existing.addEventListener("load", () => resolve(), { once: true });
+				existing.addEventListener("error", (e) => reject(e), { once: true });
+			}
+			return;
+		}
+		const script = document.createElement("script");
+		script.id = id;
+		script.src = src;
+		script.async = true;
+		script.defer = true;
+		script.addEventListener("load", () => {
+			script.dataset.fmdLoaded = "1";
+			resolve();
+		});
+		script.addEventListener("error", (e) => reject(e));
+		document.head.appendChild(script);
+	});
+}
+
+/**
+ * Mount Cloudflare Turnstile and/or hCaptcha slots inside the final form slide
+ * when `options.turnstile.siteKey` or `options.hcaptcha.siteKey` is configured.
+ *
+ * @param {Object} instance
+ */
+function initAntiSpamWidgets(instance) {
+	const opts = instance.options || {};
+	const hasTurnstile = Boolean(opts.turnstile && opts.turnstile.siteKey);
+	const hasHcaptcha = Boolean(opts.hcaptcha && opts.hcaptcha.siteKey);
+	if (!hasTurnstile && !hasHcaptcha) {
+		return;
+	}
+
+	const formSlides = instance.container.querySelectorAll("form.fmd-slide");
+	const targetSlide =
+		formSlides.length > 0 ? formSlides[formSlides.length - 1] : null;
+	const targetControls = targetSlide
+		? targetSlide.querySelector(".fmd-next-controls")
+		: null;
+
+	instance._antiSpamState = {
+		turnstileToken: "",
+		turnstileWidgetId: null,
+		hcaptchaToken: "",
+		hcaptchaWidgetId: null,
+	};
+
+	if (hasTurnstile) {
+		const slot = document.createElement("div");
+		slot.className = "fmd-captcha-slot fmd-turnstile-slot";
+		if (targetControls) {
+			targetControls.insertAdjacentElement("beforebegin", slot);
+		} else {
+			instance.container.appendChild(slot);
+		}
+		loadExternalScriptOnce(
+			"fmd-turnstile-script",
+			"https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+		)
+			.then(() => {
+				if (window.turnstile && slot.isConnected) {
+					instance._antiSpamState.turnstileWidgetId = window.turnstile.render(
+						slot,
+						{
+							"sitekey": opts.turnstile.siteKey,
+							"theme": opts.turnstile.theme || "auto",
+							"size": opts.turnstile.size || "normal",
+							"callback": (token) => {
+								instance._antiSpamState.turnstileToken = token || "";
+							},
+							"expired-callback": () => {
+								instance._antiSpamState.turnstileToken = "";
+							},
+						},
+					);
+				}
+			})
+			.catch((err) => console.error("Turnstile failed to load:", err));
+	}
+
+	if (hasHcaptcha) {
+		const slot = document.createElement("div");
+		slot.className = "fmd-captcha-slot fmd-hcaptcha-slot";
+		if (targetControls) {
+			targetControls.insertAdjacentElement("beforebegin", slot);
+		} else {
+			instance.container.appendChild(slot);
+		}
+		loadExternalScriptOnce(
+			"fmd-hcaptcha-script",
+			"https://js.hcaptcha.com/1/api.js?render=explicit",
+		)
+			.then(() => {
+				if (window.hcaptcha && slot.isConnected) {
+					instance._antiSpamState.hcaptchaWidgetId = window.hcaptcha.render(
+						slot,
+						{
+							"sitekey": opts.hcaptcha.siteKey,
+							"theme": opts.hcaptcha.theme || "light",
+							"size": opts.hcaptcha.size || "normal",
+							"callback": (token) => {
+								instance._antiSpamState.hcaptchaToken = token || "";
+							},
+							"expired-callback": () => {
+								instance._antiSpamState.hcaptchaToken = "";
+							},
+						},
+					);
+				}
+			})
+			.catch((err) => console.error("hCaptcha failed to load:", err));
+	}
+}
+
+/**
+ * Append Turnstile and/or hCaptcha response tokens to a submission FormData.
+ *
+ * @param {Object} instance
+ * @param {FormData} formData
+ * @returns {Promise<void>}
+ */
+async function collectAntiSpamTokens(instance, formData) {
+	const opts = instance.options || {};
+	const st = instance._antiSpamState || {};
+
+	if (opts.turnstile && opts.turnstile.siteKey) {
+		let token = st.turnstileToken || "";
+		if (
+			!token &&
+			typeof window !== "undefined" &&
+			window.turnstile &&
+			st.turnstileWidgetId !== null &&
+			st.turnstileWidgetId !== undefined &&
+			typeof window.turnstile.getResponse === "function"
+		) {
+			try {
+				token = window.turnstile.getResponse(st.turnstileWidgetId) || "";
+			} catch {
+				// Ignore
+			}
+		}
+		formData.append(opts.turnstile.fieldName || "cf-turnstile-response", token);
+	}
+
+	if (opts.hcaptcha && opts.hcaptcha.siteKey) {
+		let token = st.hcaptchaToken || "";
+		if (
+			!token &&
+			typeof window !== "undefined" &&
+			window.hcaptcha &&
+			st.hcaptchaWidgetId !== null &&
+			st.hcaptchaWidgetId !== undefined &&
+			typeof window.hcaptcha.getResponse === "function"
+		) {
+			try {
+				token = window.hcaptcha.getResponse(st.hcaptchaWidgetId) || "";
+			} catch {
+				// Ignore
+			}
+		}
+		formData.append(opts.hcaptcha.fieldName || "h-captcha-response", token);
+	}
+}
+
 exports.isoToFlag = isoToFlag;
 exports.recalculateVariables = recalculateVariables;
 exports.initChoiceEnhancements = initChoiceEnhancements;
@@ -1150,3 +1776,11 @@ exports.initPhoneFlagPickers = initPhoneFlagPickers;
 exports.initTimeEstimates = initTimeEstimates;
 exports.initAutoPartialCapture = initAutoPartialCapture;
 exports.applyFormGating = applyFormGating;
+exports.resolveHiddenFields = resolveHiddenFields;
+exports.emitAnalyticsEvent = emitAnalyticsEvent;
+exports.initAnalyticsTracking = initAnalyticsTracking;
+exports.buildResponseSummaryText = buildResponseSummaryText;
+exports.initEndScreenExtras = initEndScreenExtras;
+exports.initAntiSpamWidgets = initAntiSpamWidgets;
+exports.collectAntiSpamTokens = collectAntiSpamTokens;
+exports.loadExternalScriptOnce = loadExternalScriptOnce;

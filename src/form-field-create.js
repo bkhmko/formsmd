@@ -149,6 +149,8 @@ const textFieldTemplate = `
 		{% if validParams.pattern %}pattern="{{ validParams.pattern }}"{% endif %}
 		{% if validParams.disabled %}disabled{% endif %}
 		{% if validParams.autofocus %}data-fmd-autofocus{% endif %}
+		{% if validParams.format %}data-fmd-date-format="{{ validParams.format }}"{% endif %}
+		{% if validParams.calendar %}data-fmd-date-calendar="true"{% endif %}
 	>
 </div>
 `;
@@ -1124,6 +1126,8 @@ const datetimeFieldTemplate = `
 		{% if validParams.step %}step="{{ validParams.step }}"{% endif %}
 		{% if validParams.disabled %}disabled{% endif %}
 		{% if validParams.autofocus %}data-fmd-autofocus{% endif %}
+		{% if validParams.format %}data-fmd-date-format="{{ validParams.format }}"{% endif %}
+		{% if validParams.calendar %}data-fmd-date-calendar="true"{% endif %}
 	>
 </div>
 `;
@@ -1198,6 +1202,15 @@ function createDatetimeField(
 			validParams[key] = value;
 		} else if (key === "value" && value && value.match(pattern)) {
 			validParams[key] = value;
+		} else if (
+			inputType === "date" &&
+			key === "format" &&
+			typeof value === "string" &&
+			value.match(/^(MM|DD|YYYY)([/.-])(MM|DD|YYYY)\2(MM|DD|YYYY)$/i)
+		) {
+			validParams[key] = value.toUpperCase();
+		} else if (inputType === "date" && key === "calendar" && value) {
+			validParams[key] = true;
 		} else {
 			console.warn(
 				`[FORM-FIELDS] "${name}": "${key} = ${value}" is not a valid parameter`,
@@ -1266,7 +1279,9 @@ const fileFieldTemplate = `
 				type="file"
 				class="fmd-form-file-input"
 				{% if required and not validParams.currentfile %}required{% endif %}
-				{% if validParams.imageonly %}accept="image/*"{% endif %}
+				{% if validParams.imageonly %}accept="image/*"{% elseif validParams.accept %}accept="{{ validParams.accept }}"{% endif %}
+				{% if validParams.multiple %}multiple{% endif %}
+				{% if validParams.maxfiles %}data-fmd-max-files="{{ validParams.maxfiles }}"{% endif %}
 				{% if validParams.disabled %}disabled{% endif %}
 				{% if validParams.autofocus %}data-fmd-autofocus{% endif %}
 			>
@@ -1348,6 +1363,13 @@ function createFileField(
 			validParams[key] = Math.ceil(Math.abs(Number(value)));
 		} else if (key === "imageonly" && value) {
 			validParams[key] = value;
+		} else if (key === "multiple" && value) {
+			validParams[key] = true;
+		} else if (key === "maxfiles" && isNumeric(value)) {
+			validParams[key] = Math.max(1, Math.round(Number(value)));
+			validParams.multiple = true;
+		} else if (key === "accept" && value && typeof value === "string") {
+			validParams[key] = value.replace(/"/g, "");
 		} else if (key === "currentfile" && value && typeof value === "string") {
 			validParams[key] = value;
 			validParams.currentfilename =

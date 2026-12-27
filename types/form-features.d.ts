@@ -63,3 +63,73 @@ export function initAutoPartialCapture(instance: any): void;
  * @returns {boolean}
  */
 export function applyFormGating(instance: any, onUnlock: Function): boolean;
+/**
+ * Resolve hidden fields from template setting (`#! hidden-fields = utm_source, ref`),
+ * `options.hiddenFields` (array, key/value map, or `true` for all query params),
+ * and current `window.location.search`, populating `instance.state.hiddenFields`,
+ * `instance.state.data`, and `instance.state.formData`.
+ *
+ * @param {Object} instance
+ * @returns {Object.<string, string>}
+ */
+export function resolveHiddenFields(instance: any): {
+	[x: string]: string;
+};
+/**
+ * Emit a structured analytics event to `options.analytics` callbacks,
+ * `window.dataLayer` (when enabled), and a `CustomEvent` on the container.
+ *
+ * @param {Object} instance
+ * @param {"start"|"question_view"|"question_answer"|"dropoff"|"submit"} eventType
+ * @param {Object} payload
+ */
+export function emitAnalyticsEvent(
+	instance: any,
+	eventType:
+		| "start"
+		| "question_view"
+		| "question_answer"
+		| "dropoff"
+		| "submit",
+	payload: any,
+): void;
+/**
+ * Initialize analytics drop-off listener on pagehide/visibilitychange.
+ *
+ * @param {Object} instance
+ */
+export function initAnalyticsTracking(instance: any): void;
+/**
+ * Build a plain-text summary of the respondent's answers using slide question labels.
+ *
+ * @param {Object} instance
+ * @returns {string}
+ */
+export function buildResponseSummaryText(instance: any): string;
+/**
+ * Render social share buttons, copy-link button, and/or download-summary button
+ * on end slides when configured via directives (`@@ share`, `@@ download-summary`)
+ * or `options.endScreen`.
+ *
+ * @param {Object} instance
+ */
+export function initEndScreenExtras(instance: any): void;
+/**
+ * Mount Cloudflare Turnstile and/or hCaptcha slots inside the final form slide
+ * when `options.turnstile.siteKey` or `options.hcaptcha.siteKey` is configured.
+ *
+ * @param {Object} instance
+ */
+export function initAntiSpamWidgets(instance: any): void;
+/**
+ * Append Turnstile and/or hCaptcha response tokens to a submission FormData.
+ *
+ * @param {Object} instance
+ * @param {FormData} formData
+ * @returns {Promise<void>}
+ */
+export function collectAntiSpamTokens(
+	instance: any,
+	formData: FormData,
+): Promise<void>;
+export function loadExternalScriptOnce(id: any, src: any): Promise<any>;

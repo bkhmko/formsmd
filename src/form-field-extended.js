@@ -834,6 +834,8 @@ const paymentFieldTemplate = `
 		data-fmd-currency-symbol="{{ currencySymbol }}"
 		data-fmd-provider="{{ validParams.provider }}"
 		data-fmd-checkout-url="{{ validParams.checkouturl }}"
+		{% if validParams.stripekey %}data-fmd-stripe-key="{{ validParams.stripekey }}"{% endif %}
+		{% if validParams.intenturl %}data-fmd-intent-url="{{ validParams.intenturl }}"{% endif %}
 	>
 		<div class="fmd-payment-header">
 			<div>
@@ -845,6 +847,8 @@ const paymentFieldTemplate = `
 			</div>
 		</div>
 		<div class="fmd-payment-body">
+			<div class="fmd-payment-stripe-mount fmd-d-none"></div>
+			<div class="fmd-payment-error fmd-d-none" role="alert"></div>
 			<div class="fmd-payment-actions">
 				{% if validParams.checkouturl %}
 				<a href="{{ validParams.checkouturl }}" target="_blank" rel="noopener noreferrer" class="fmd-btn fmd-btn-accent fmd-payment-checkout-link">
@@ -891,6 +895,8 @@ function createPaymentField(
 	validParams.provider = "stripe";
 	validParams.recurring = "";
 	validParams.checkouturl = "";
+	validParams.stripekey = "";
+	validParams.intenturl = "";
 
 	let rawAmount = 0;
 	for (const [key, value] of Object.entries(restParams)) {
@@ -910,6 +916,10 @@ function createPaymentField(
 			validParams[key] = value;
 		} else if (key === "checkouturl" && typeof value === "string") {
 			validParams[key] = isSafeUrl(value) ? value : "";
+		} else if (key === "stripekey" && typeof value === "string") {
+			validParams[key] = value.trim();
+		} else if (key === "intenturl" && typeof value === "string") {
+			validParams[key] = isSafeUrl(value) ? value.trim() : "";
 		} else {
 			console.warn(
 				`[FORM-FIELDS] "${name}": "${key} = ${value}" is not a valid parameter`,
@@ -996,6 +1006,9 @@ const schedulingFieldTemplate = `
 		class="fmd-schedule-picker{% if validParams.disabled %} fmd-disabled{% endif %}"
 		data-fmd-duration="{{ validParams.duration }}"
 		data-fmd-slots="{{ validParams.slots }}"
+		{% if validParams.provider %}data-fmd-schedule-provider="{{ validParams.provider }}"{% endif %}
+		{% if validParams.slotsurl %}data-fmd-slots-url="{{ validParams.slotsurl }}"{% endif %}
+		{% if validParams.bookurl %}data-fmd-book-url="{{ validParams.bookurl }}"{% endif %}
 	>
 		<div class="fmd-schedule-meta">
 			<span class="fmd-schedule-duration">{{ validParams.duration }} min meeting</span>
@@ -1035,16 +1048,25 @@ function createSchedulingField(
 	validParams.url = "";
 	validParams.duration = 30;
 	validParams.slots = "09:00 AM,10:30 AM,01:00 PM,02:30 PM,04:00 PM";
+	validParams.provider = "";
+	validParams.slotsurl = "";
+	validParams.bookurl = "";
 
 	for (const [key, value] of Object.entries(restParams)) {
 		if (key === "disabled" && value) {
 			validParams[key] = value;
 		} else if (key === "url" && typeof value === "string") {
-			validParams[key] = value;
+			validParams[key] = isSafeUrl(value) ? value : "";
 		} else if (key === "duration" && isNumeric(value)) {
 			validParams[key] = Math.max(5, Math.round(Number(value)));
 		} else if (key === "slots" && typeof value === "string") {
 			validParams[key] = value;
+		} else if (key === "provider" && typeof value === "string") {
+			validParams[key] = value.toLowerCase();
+		} else if (key === "slotsurl" && typeof value === "string") {
+			validParams[key] = isSafeUrl(value) ? value.trim() : "";
+		} else if (key === "bookurl" && typeof value === "string") {
+			validParams[key] = isSafeUrl(value) ? value.trim() : "";
 		} else {
 			console.warn(
 				`[FORM-FIELDS] "${name}": "${key} = ${value}" is not a valid parameter`,
