@@ -1,7 +1,7 @@
 /*!
  * Forms.md
  * @author Tahmid Khan Nafee <tahmid.hm.dev@gmail.com>
- * @license BUSL-1.1
+ * @license Apache-2.0
  * Copyright (c) 2024 Tahmid Khan Nafee
  */
 
