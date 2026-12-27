@@ -2,6 +2,13 @@
 
 const { addReservedClass } = require("./attrs-parse");
 const { parseDivs, parseBindSpans } = require("./div-span-parse");
+const {
+	renderNunjucksTemplate,
+	sanitizeCssUrl,
+	sanitizeCssValue,
+	sanitizeHtml,
+	stripDangerousTemplateTags,
+} = require("./helpers");
 const { renderer } = require("./marked-renderer");
 const { parseSlides } = require("./slides-parse");
 const { getTranslation } = require("./translations");
@@ -20,7 +27,10 @@ function createStyles(settings) {
 
 	// Add the font import URL
 	if (settings["font-import-url"] !== undefined) {
-		styleBlocks.push(`@import url("${settings["font-import-url"]}");`);
+		const safeImportUrl = sanitizeCssUrl(settings["font-import-url"]);
+		if (safeImportUrl) {
+			styleBlocks.push(`@import url("${safeImportUrl}");`);
+		}
 	}
 
 	// Set up the base styles
@@ -28,27 +38,34 @@ function createStyles(settings) {
 	const altColorScheme = settings["color-scheme"] === "light" ? "dm" : "lm";
 	const baseStyles = [];
 	if (settings["font-family"] !== undefined) {
-		baseStyles.push(`--fmd-body-font-family: ${settings["font-family"]};`);
+		const safeFontFamily = sanitizeCssValue(settings["font-family"]);
+		if (safeFontFamily) {
+			baseStyles.push(`--fmd-body-font-family: ${safeFontFamily};`);
+		}
 	}
 	if (settings["backdrop-opacity"] !== undefined) {
 		baseStyles.push(
-			`--fmd-backdrop-opacity-${colorScheme}: ${settings["backdrop-opacity"]};`,
+			`--fmd-backdrop-opacity-${colorScheme}: ${sanitizeCssValue(String(settings["backdrop-opacity"]))};`,
 		);
 	}
 	if (settings["backdrop-opacity-alt-scheme"] !== undefined) {
 		baseStyles.push(
-			`--fmd-backdrop-opacity-${altColorScheme}: ${settings["backdrop-opacity-alt-scheme"]};`,
+			`--fmd-backdrop-opacity-${altColorScheme}: ${sanitizeCssValue(String(settings["backdrop-opacity-alt-scheme"]))};`,
 		);
 	}
 	if (settings["background-image"] !== undefined) {
-		baseStyles.push(
-			`--fmd-body-bg-img-${colorScheme}: ${settings["background-image"]};`,
-		);
+		const safeBgImg = sanitizeCssValue(settings["background-image"]);
+		if (safeBgImg) {
+			baseStyles.push(`--fmd-body-bg-img-${colorScheme}: ${safeBgImg};`);
+		}
 	}
 	if (settings["background-image-alt-scheme"] !== undefined) {
-		baseStyles.push(
-			`--fmd-body-bg-img-${altColorScheme}: ${settings["background-image-alt-scheme"]};`,
+		const safeBgImgAlt = sanitizeCssValue(
+			settings["background-image-alt-scheme"],
 		);
+		if (safeBgImgAlt) {
+			baseStyles.push(`--fmd-body-bg-img-${altColorScheme}: ${safeBgImgAlt};`);
+		}
 	}
 
 	// Set up the color styles
@@ -128,7 +145,7 @@ const madeInLoaderTemplate = `
 	<div class="fmd-main-container">
 		<div class="fmd-loader-container">
 			<div class="fmd-text-center fmd-mb-3">
-				{% if settings["formsmd-branding"] != "hide" %}
+				{% if settings["formsmd-branding"] == "show" %}
 				{{ translations.madeInLoader | safe }}
 				{% else %}
 				<div class="fmd-specific-fs-20 fmd-text-emphasis fmd-fw-bold">{{ translations.loading }}...</div>
@@ -171,7 +188,7 @@ const bodyTemplate = `
 	<div class="fmd-main-container">
 		<div class="fmd-loader-container">
 			<div class="fmd-text-center fmd-mb-3">
-				{% if settings["formsmd-branding"] != "hide" %}
+				{% if settings["formsmd-branding"] == "show" %}
 				{{ translations.madeInLoader | safe }}
 				{% else %}
 				<div class="fmd-specific-fs-20 fmd-text-emphasis fmd-fw-bold">{{ translations.loading }}...</div>
@@ -187,11 +204,11 @@ const bodyTemplate = `
 	<div class="fmd-footer-inner">
 		{% if settings["color-scheme-toggle"] == "show" %}
 		<button type="button" class="fmd-toggle-color-scheme-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="{{ translations.toggleColorSchemeBtn }}">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clipRule="evenodd" /></svg>
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clip-rule="evenodd" /></svg>
 		</button>
 		{% endif %}
 		{% if settings["slide-controls"] != "hide" and settings.page != "single" %}
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="{{ translations.previousBtn }}" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -201,7 +218,7 @@ const bodyTemplate = `
 			</button>
 		</div>
 		{% endif %}
-		{% if settings["formsmd-branding"] != "hide" %}
+		{% if settings["formsmd-branding"] == "show" %}
 		<a href="https://forms.md" target="_blank" class="fmd-btn fmd-btn-accent fmd-btn-control">
 			{{ translations.madeInBtn | safe }}
 		</a>
@@ -218,7 +235,7 @@ const bodyTemplate = `
  * @returns {{template: string, settings: Object}} the template and the
  * updated settings
  */
-function createBodyTemplate(settings) {
+function createBodyTemplate(settings, windowAndSanitize) {
 	marked.use({
 		renderer: renderer,
 		markedSettings: {
@@ -232,8 +249,13 @@ function createBodyTemplate(settings) {
 	// Parse the brand (if provided)
 	// The class for hiding depending on the color scheme is only added if the
 	// alternate color scheme brand is also provided
+	const cleanInline = (html) =>
+		windowAndSanitize && typeof window !== "undefined"
+			? sanitizeHtml(html, createDOMPurify)
+			: html;
+
 	if (settings.brand !== undefined) {
-		let brand = marked.parseInline(settings.brand);
+		let brand = cleanInline(marked.parseInline(settings.brand));
 		brand = addReservedClass(brand, "fmd-header-brand");
 		if (settings["brand-alt-scheme"] !== undefined) {
 			brand =
@@ -245,7 +267,9 @@ function createBodyTemplate(settings) {
 
 		// Parse the brand for the alternate color scheme (if provided)
 		if (settings["brand-alt-scheme"] !== undefined) {
-			let brandAltScheme = marked.parseInline(settings["brand-alt-scheme"]);
+			let brandAltScheme = cleanInline(
+				marked.parseInline(settings["brand-alt-scheme"]),
+			);
 			brandAltScheme = addReservedClass(brandAltScheme, "fmd-header-brand");
 			brandAltScheme =
 				settings["color-scheme"] === "light"
@@ -257,7 +281,7 @@ function createBodyTemplate(settings) {
 
 	// Parse the CTA (if provided)
 	if (settings.cta !== undefined) {
-		let cta = marked.parseInline(settings.cta);
+		let cta = cleanInline(marked.parseInline(settings.cta));
 		cta = addReservedClass(cta, "fmd-btn");
 		cta = addReservedClass(cta, "fmd-btn-accent");
 		cta = addReservedClass(cta, "fmd-btn-control");
@@ -275,25 +299,29 @@ function createBodyTemplate(settings) {
 		settings.footer !== "hide" &&
 		(settings["color-scheme-toggle"] === "show" ||
 			(settings["slide-controls"] !== "hide" && settings.page !== "single") ||
-			settings["formsmd-branding"] !== "hide");
+			settings["formsmd-branding"] === "show");
 
-	// Render the template using Nunjucks
+	// Render the template using cached Nunjucks template
 	const localization = settings.localization;
-	nunjucks.configure({ autoescape: false });
-	const template = nunjucks.renderString(bodyTemplate, {
-		settings: settings,
-		translations: {
-			loading: getTranslation(localization, "loading"),
-			madeInBtn: getTranslation(localization, "made-in-btn"),
-			madeInLoader: getTranslation(localization, "made-in-loader"),
-			nextBtn: getTranslation(localization, "next-btn"),
-			previousBtn: getTranslation(localization, "previous-btn"),
-			toggleColorSchemeBtn: getTranslation(
-				localization,
-				"toggle-color-scheme-btn",
-			),
+	const template = renderNunjucksTemplate(
+		nunjucks,
+		bodyTemplate,
+		{
+			settings: settings,
+			translations: {
+				loading: getTranslation(localization, "loading"),
+				madeInBtn: getTranslation(localization, "made-in-btn"),
+				madeInLoader: getTranslation(localization, "made-in-loader"),
+				nextBtn: getTranslation(localization, "next-btn"),
+				previousBtn: getTranslation(localization, "previous-btn"),
+				toggleColorSchemeBtn: getTranslation(
+					localization,
+					"toggle-color-scheme-btn",
+				),
+			},
 		},
-	});
+		true,
+	);
 
 	return {
 		template: template,
@@ -347,9 +375,11 @@ function createContentTemplate(template, settings, data, windowAndSanitize) {
 		].join("\n");
 	}
 
-	// Render the template using Nunjucks
-	nunjucks.configure({ autoescape: false });
-	template = nunjucks.renderString(template, data);
+	// Render the template using shared Nunjucks env (neutralizing dangerous prototype/constructor tags when sanitizing)
+	const safeTemplateInput = windowAndSanitize
+		? stripDangerousTemplateTags(template)
+		: template;
+	template = renderNunjucksTemplate(nunjucks, safeTemplateInput, data, false);
 
 	// Parse the <markdown>...</markdown> sections using Marked
 	marked.use({
@@ -365,8 +395,7 @@ function createContentTemplate(template, settings, data, windowAndSanitize) {
 		/<markdown>(.*?)<\/markdown>/gs,
 		function (match, content) {
 			if (windowAndSanitize) {
-				const DOMPurify = createDOMPurify(window);
-				return DOMPurify.sanitize(marked.parse(content));
+				return sanitizeHtml(marked.parse(content), createDOMPurify);
 			} else {
 				return marked.parse(content);
 			}

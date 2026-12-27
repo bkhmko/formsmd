@@ -11,6 +11,16 @@ const {
 	createOpinionScaleField,
 	createDatetimeField,
 	createFileField,
+	createAddressField,
+	createSliderField,
+	createRankingField,
+	createMatrixField,
+	createSignatureField,
+	createMediaField,
+	createPaymentField,
+	createSchedulingField,
+	createAIFollowupField,
+	createGoogleDriveField,
 } = require("./form-field-create");
 const { escape$1, cleanUrl } = require("./helpers");
 const { getTranslation } = require("./translations");
@@ -239,7 +249,11 @@ renderer.paragraph = function (text) {
 		const fieldName = matchesFormField[1];
 		const fieldInputType = matchesFormField[3].toLowerCase();
 		const fieldRequired = matchesFormField[2] ? true : false;
-		const fieldParams = matchesFormField[4].replace(/(<([^>]+)>)/gi, ""); // Strip all HTML tags from the params
+		// Strip HTML tags from params EXCEPT live bind spans (<span data-fmd-bind-...></span>)
+		const fieldParams = matchesFormField[4].replace(
+			/<(?!\/?span(?:\s+data-fmd-bind-[a-zA-Z0-9_$-]+)?\s*>)[^>]+>/gi,
+			"",
+		);
 		try {
 			if (
 				fieldInputType === "textinput" ||
@@ -329,6 +343,110 @@ renderer.paragraph = function (text) {
 				);
 			} else if (fieldInputType === "fileinput") {
 				return createFileField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "addressinput") {
+				return createAddressField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "sliderinput") {
+				return createSliderField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "rankinginput") {
+				return createRankingField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "matrixinput") {
+				return createMatrixField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "signatureinput") {
+				return createSignatureField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (
+				fieldInputType === "videoinput" ||
+				fieldInputType === "audioinput"
+			) {
+				return createMediaField(
+					fieldName,
+					fieldInputType === "videoinput" ? "video" : "audio",
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "paymentinput") {
+				return createPaymentField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "schedulinginput") {
+				return createSchedulingField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "aifollowup") {
+				return createAIFollowupField(
+					fieldName,
+					fieldRequired,
+					parsedAttrs,
+					fieldParams,
+					markedSettings["form-delimiter"],
+					markedSettings.id,
+					markedSettings.localization,
+				);
+			} else if (fieldInputType === "googledrive") {
+				return createGoogleDriveField(
 					fieldName,
 					fieldRequired,
 					parsedAttrs,

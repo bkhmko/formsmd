@@ -489,14 +489,21 @@ function parseSettings(template) {
 		},
 	};
 
-	// Go through each line to extract settings
+	// Go through each line to extract settings (ignoring lines inside fenced code blocks)
 	// The rest of the lines are also separated
 	const lines = template.split("\n");
 	const userSettings = {};
 	const restLines = [];
+	let inCodeFence = false;
 	for (let line of lines) {
-		if (line.trim().startsWith("#!")) {
-			line = line.trim();
+		const trimmedLine = line.trim();
+		if (trimmedLine.startsWith("```") || trimmedLine.startsWith("~~~")) {
+			inCodeFence = !inCodeFence;
+			restLines.push(line);
+			continue;
+		}
+		if (!inCodeFence && trimmedLine.startsWith("#!")) {
+			line = trimmedLine;
 			line = line.slice(2);
 
 			// A setting is only accepted if it contains a "=" to provide the value

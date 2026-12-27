@@ -4,7 +4,7 @@ const { isNumeric } = require("./helpers");
 
 /**
  * Given a row string, split it by the given delimiter (unless the delimiter
- * is inside double quotes).
+ * is inside double quotes). Handles RFC-4180 escaped quotes (`""`).
  *
  * @param {string} row
  * @param {string} delimiter
@@ -18,7 +18,12 @@ function splitRow(row, delimiter) {
 	for (let i = 0; i < row.length; i++) {
 		const char = row[i];
 		if (char === '"') {
-			insideQuotes = !insideQuotes;
+			if (insideQuotes && row[i + 1] === '"') {
+				currentChunk += '"';
+				i++;
+			} else {
+				insideQuotes = !insideQuotes;
+			}
 		} else if (char === delimiter && !insideQuotes) {
 			result.push(currentChunk.trim());
 			currentChunk = "";
@@ -30,6 +35,44 @@ function splitRow(row, delimiter) {
 	result.push(currentChunk.trim());
 
 	return result;
+}
+
+/**
+ * Split spreadsheet text into rows, preserving newlines inside quoted fields
+ * and ignoring a single trailing empty newline.
+ *
+ * @param {string} data
+ * @returns {string[]}
+ */
+function splitRows(data) {
+	const normalized = String(data || "")
+		.replace(/\r\n/g, "\n")
+		.replace(/\r/g, "\n");
+	const rows = [];
+	let current = "";
+	let insideQuotes = false;
+
+	for (let i = 0; i < normalized.length; i++) {
+		const ch = normalized[i];
+		if (ch === '"') {
+			if (insideQuotes && normalized[i + 1] === '"') {
+				current += '""';
+				i++;
+			} else {
+				insideQuotes = !insideQuotes;
+				current += ch;
+			}
+		} else if (ch === "\n" && !insideQuotes) {
+			rows.push(current);
+			current = "";
+		} else {
+			current += ch;
+		}
+	}
+	if (current !== "" || rows.length === 0) {
+		rows.push(current);
+	}
+	return rows;
 }
 
 /**
@@ -61,7 +104,7 @@ function getSpreadsheetColRef(num) {
 function parseSpreadsheetData(data, delimiter) {
 	const dataSpreadsheet = {};
 	const dataNormalized = [];
-	const rows = data.split("\n");
+	const rows = splitRows(data);
 	const columnNames = splitRow(rows[0], delimiter);
 
 	// Go through each row

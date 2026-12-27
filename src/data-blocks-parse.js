@@ -12,10 +12,21 @@ function parseDataBlocks(template) {
 	const data = [];
 	let dataBlockCount = 1;
 
+	const blockedKeys = new Set(["__proto__", "constructor", "prototype"]);
+
 	function parseDataBlock(match, content) {
 		content = content.trim();
 		try {
-			data.push(JSON.parse(content));
+			const parsed = JSON.parse(content);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				const safeObj = {};
+				for (const [k, v] of Object.entries(parsed)) {
+					if (!blockedKeys.has(k)) {
+						safeObj[k] = v;
+					}
+				}
+				data.push(safeObj);
+			}
 		} catch {
 			console.warn(
 				`[DATA] Data-block #${dataBlockCount.toString()} ignored because of invalid JSON`,
@@ -24,8 +35,14 @@ function parseDataBlocks(template) {
 		dataBlockCount += 1;
 		return "";
 	}
-	template = template.replace(/```\s*data\s*(.*?)\s*```/gis, parseDataBlock);
-	template = template.replace(/~~~\s*data\s*(.*?)\s*~~~/gis, parseDataBlock);
+	template = template.replace(
+		/```[ \t]*data[ \t]*\r?\n([\s\S]*?)```/gi,
+		parseDataBlock,
+	);
+	template = template.replace(
+		/~~~[ \t]*data[ \t]*\r?\n([\s\S]*?)~~~/gi,
+		parseDataBlock,
+	);
 
 	return {
 		template: template,

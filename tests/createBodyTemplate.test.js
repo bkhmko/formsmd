@@ -37,9 +37,9 @@ const expectedTemplate1 = `
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
 		<button type="button" class="fmd-toggle-color-scheme-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Toggle color scheme">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clipRule="evenodd" /></svg>
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clip-rule="evenodd" /></svg>
 		</button>
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Previous" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -62,6 +62,7 @@ test("Case 1", () => {
 		"cta": "[Sign Up](https://example.com/sign-up/)",
 		"color-scheme": "light",
 		"color-scheme-toggle": "show",
+		"formsmd-branding": "show",
 		"localization": "en",
 		"page": "form-slides",
 	});
@@ -118,9 +119,9 @@ const expectedTemplate2 = `
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
 		<button type="button" class="fmd-toggle-color-scheme-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Toggle color scheme">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clipRule="evenodd" /></svg>
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clip-rule="evenodd" /></svg>
 		</button>
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Previous" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -143,6 +144,7 @@ test("Case 2 (dark color scheme)", () => {
 		"cta": "[Sign Up](https://example.com/sign-up/)",
 		"color-scheme": "dark",
 		"color-scheme-toggle": "show",
+		"formsmd-branding": "show",
 		"localization": "en",
 		"page": "form-slides",
 	});
@@ -199,9 +201,9 @@ const expectedTemplate3 = `
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
 		<button type="button" class="fmd-toggle-color-scheme-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="রঙের স্কিম টগল করুন">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fillRule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clipRule="evenodd" /></svg>
+			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clip-rule="evenodd" /></svg>
 		</button>
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="পূর্ববর্তী" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -224,6 +226,7 @@ test("Case 3 (different localization)", () => {
 		"cta": "[Sign Up](https://example.com/sign-up/)",
 		"color-scheme": "light",
 		"color-scheme-toggle": "show",
+		"formsmd-branding": "show",
 		"localization": "bn",
 		"page": "form-slides",
 	});
@@ -272,6 +275,7 @@ test("Case 4 (hide all)", () => {
 		"color-scheme": "light",
 		"color-scheme-toggle": "show",
 		"footer": "hide",
+		"formsmd-branding": "show",
 		"header": "hide",
 		"localization": "en",
 		"page": "form-slides",
@@ -328,6 +332,7 @@ test("Case 5 (only header brand)", () => {
 		"brand": "![Brand](https://example.com/logo-lm.svg)",
 		"color-scheme": "light",
 		"footer": "hide",
+		"formsmd-branding": "show",
 		"localization": "en",
 		"page": "form-slides",
 		"page-progress": "hide",
@@ -377,6 +382,7 @@ test("Case 6 (only header CTA)", () => {
 		"cta": "[Learn More](https://example.com/learn-more/)",
 		"color-scheme": "light",
 		"footer": "hide",
+		"formsmd-branding": "show",
 		"localization": "en",
 		"page": "form-slides",
 		"page-progress": "hide",
@@ -416,7 +422,7 @@ const expectedTemplate7 = `
 
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Previous" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -435,6 +441,7 @@ const expectedTemplate7 = `
 test("Case 7 (no footer toggle color scheme button)", () => {
 	const result7 = createBodyTemplate({
 		"color-scheme": "light",
+		"formsmd-branding": "show",
 		"header": "hide",
 		"localization": "en",
 		"page": "form-slides",
@@ -482,6 +489,7 @@ const expectedTemplate8 = `
 test("Case 8 (no footer slide controls)", () => {
 	const result8 = createBodyTemplate({
 		"color-scheme": "light",
+		"formsmd-branding": "show",
 		"header": "hide",
 		"localization": "en",
 		"page": "form-slides",
@@ -531,6 +539,7 @@ const expectedTemplate9 = `
 test("Case 9 (no footer slide controls with page setting)", () => {
 	const result9 = createBodyTemplate({
 		"color-scheme": "light",
+		"formsmd-branding": "show",
 		"header": "hide",
 		"localization": "en",
 		"page": "single",
@@ -567,7 +576,7 @@ const expectedTemplate10 = `
 
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
-		<div class="fmd-btn-group" role="group">
+		<div class="fmd-btn-group" role="group" aria-label="Slide navigation">
 			<button type="button" class="fmd-previous-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="Previous" disabled>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M201.4 137.4c12.5-12.5 32.8-12.5 45.3 0l160 160c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L224 205.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l160-160z"/></svg>
 			</button>
@@ -580,10 +589,9 @@ const expectedTemplate10 = `
 </div>
 `;
 
-test("Case 10 (no Forms.md branding)", () => {
+test("Case 10 (no Forms.md branding by default)", () => {
 	const result10 = createBodyTemplate({
 		"color-scheme": "light",
-		"formsmd-branding": "hide",
 		"header": "hide",
 		"localization": "en",
 		"page": "slides",
@@ -595,7 +603,6 @@ test("Case 10 (no Forms.md branding)", () => {
 	expect(result10.settings).toMatchObject({
 		"color-scheme": "light",
 		"footer-render": true,
-		"formsmd-branding": "hide",
 		"header-render": false,
 		"localization": "en",
 		"page": "slides",
