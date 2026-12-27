@@ -2572,6 +2572,1130 @@ export class Composer {
 		},
 	) => string;
 	/**
+	 * Helper to format a generic extended form field block in Composer.
+	 *
+	 * @param {string} name
+	 * @param {string} fieldType
+	 * @param {Object} params
+	 * @param {Array.<string>} extraChunks
+	 * @returns {string}
+	 */
+	_composeField: (
+		name: string,
+		fieldType: string,
+		params: any,
+		extraChunks: Array<string>,
+	) => string;
+	/**
+	 * Address input params.
+	 *
+	 * @typedef {Object} AddressInputParamsType
+	 * @property {true} [hideAddress2] Hide the Address line 2 input.
+	 * @property {string} [defaultCountry] Default country text value.
+	 */
+	/**
+	 * Create an address field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & AddressInputParamsType} params
+	 * @returns {string}
+	 */
+	addressInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Hide the Address line 2 input.
+			 */
+			hideAddress2?: true;
+			/**
+			 * Default country text value.
+			 */
+			defaultCountry?: string;
+		},
+	) => string;
+	/**
+	 * Slider input params.
+	 *
+	 * @typedef {Object} SliderInputParamsType
+	 * @property {number} [min] Minimum value. Default `0`.
+	 * @property {number} [max] Maximum value. Default `100`.
+	 * @property {number} [step] Step increment. Default `1`.
+	 * @property {number} [value] Initial value.
+	 * @property {string} [unit] Prefix unit label (e.g. `"$"`).
+	 * @property {string} [unitEnd] Suffix unit label (e.g. `"%"`).
+	 * @property {string} [labelStart] Left endpoint caption.
+	 * @property {string} [labelEnd] Right endpoint caption.
+	 */
+	/**
+	 * Create a slider range field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SliderInputParamsType} params
+	 * @returns {string}
+	 */
+	sliderInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Minimum value. Default `0`.
+			 */
+			min?: number;
+			/**
+			 * Maximum value. Default `100`.
+			 */
+			max?: number;
+			/**
+			 * Step increment. Default `1`.
+			 */
+			step?: number;
+			/**
+			 * Initial value.
+			 */
+			value?: number;
+			/**
+			 * Prefix unit label (e.g. `"$"`).
+			 */
+			unit?: string;
+			/**
+			 * Suffix unit label (e.g. `"%"`).
+			 */
+			unitEnd?: string;
+			/**
+			 * Left endpoint caption.
+			 */
+			labelStart?: string;
+			/**
+			 * Right endpoint caption.
+			 */
+			labelEnd?: string;
+		},
+	) => string;
+	/**
+	 * Ranking input params.
+	 *
+	 * @typedef {Object} RankingInputParamsType
+	 * @property {Array.<string|OptionChoiceType>} choices Items to rank.
+	 */
+	/**
+	 * Create a drag-and-drop ranking field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & RankingInputParamsType} params
+	 * @returns {string}
+	 */
+	rankingInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Items to rank.
+			 */
+			choices: Array<string | OptionChoiceType>;
+		},
+	) => string;
+	/**
+	 * Matrix input params.
+	 *
+	 * @typedef {Object} MatrixInputParamsType
+	 * @property {Array.<string|OptionChoiceType>} rows Row items.
+	 * @property {Array.<string|OptionChoiceType>} columns Column choices.
+	 * @property {true} [multiple] Allow multiple selections per row.
+	 */
+	/**
+	 * Create a matrix grid field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MatrixInputParamsType} params
+	 * @returns {string}
+	 */
+	matrixInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Row items.
+			 */
+			rows: Array<string | OptionChoiceType>;
+			/**
+			 * Column choices.
+			 */
+			columns: Array<string | OptionChoiceType>;
+			/**
+			 * Allow multiple selections per row.
+			 */
+			multiple?: true;
+		},
+	) => string;
+	/**
+	 * Signature input params.
+	 *
+	 * @typedef {Object} SignatureInputParamsType
+	 * @property {string} [placeholder] Placeholder text inside the signature box.
+	 */
+	/**
+	 * Create a signature drawing pad field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SignatureInputParamsType} params
+	 * @returns {string}
+	 */
+	signatureInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Placeholder text inside the signature box.
+			 */
+			placeholder?: string;
+		},
+	) => string;
+	/**
+	 * Media capture input params.
+	 *
+	 * @typedef {Object} MediaInputParamsType
+	 * @property {number} [maxDuration] Max recording length in seconds (5–600). Default `120`.
+	 */
+	/**
+	 * Create a video answer recorder field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MediaInputParamsType} params
+	 * @returns {string}
+	 */
+	videoInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Max recording length in seconds (5–600). Default `120`.
+			 */
+			maxDuration?: number;
+		},
+	) => string;
+	/**
+	 * Create an audio answer recorder field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MediaInputParamsType} params
+	 * @returns {string}
+	 */
+	audioInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Max recording length in seconds (5–600). Default `120`.
+			 */
+			maxDuration?: number;
+		},
+	) => string;
+	/**
+	 * Payment input params.
+	 *
+	 * @typedef {Object} PaymentInputParamsType
+	 * @property {number|string} [amount] Amount to charge.
+	 * @property {string} [amountVar] Variable name (e.g. `"price"`) whose live numeric value drives the amount.
+	 * @property {string} [currency] ISO currency code (e.g. `"USD"`, `"EUR"`).
+	 * @property {string} [itemName] Line item title.
+	 * @property {"stripe"|"paypal"|"demo"} [provider] Payment provider label.
+	 * @property {string} [recurring] Billing interval (e.g. `"month"` or `"year"`).
+	 * @property {string} [checkoutUrl] External Stripe Payment Link or PayPal checkout URL.
+	 */
+	/**
+	 * Create a payment checkout block.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & PaymentInputParamsType} params
+	 * @returns {string}
+	 */
+	paymentInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Amount to charge.
+			 */
+			amount?: number | string;
+			/**
+			 * Variable name (e.g. `"price"`) whose live numeric value drives the amount.
+			 */
+			amountVar?: string;
+			/**
+			 * ISO currency code (e.g. `"USD"`, `"EUR"`).
+			 */
+			currency?: string;
+			/**
+			 * Line item title.
+			 */
+			itemName?: string;
+			/**
+			 * Payment provider label.
+			 */
+			provider?: "stripe" | "paypal" | "demo";
+			/**
+			 * Billing interval (e.g. `"month"` or `"year"`).
+			 */
+			recurring?: string;
+			/**
+			 * External Stripe Payment Link or PayPal checkout URL.
+			 */
+			checkoutUrl?: string;
+		},
+	) => string;
+	/**
+	 * Scheduling input params.
+	 *
+	 * @typedef {Object} SchedulingInputParamsType
+	 * @property {string} [url] External Calendly, Cal.com, or Google Calendar booking URL.
+	 * @property {number} [duration] Meeting duration in minutes (built-in picker). Default `30`.
+	 * @property {Array.<string>} [slots] Available time slots (built-in picker).
+	 */
+	/**
+	 * Create a scheduling / booking block.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SchedulingInputParamsType} params
+	 * @returns {string}
+	 */
+	schedulingInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * External Calendly, Cal.com, or Google Calendar booking URL.
+			 */
+			url?: string;
+			/**
+			 * Meeting duration in minutes (built-in picker). Default `30`.
+			 */
+			duration?: number;
+			/**
+			 * Available time slots (built-in picker).
+			 */
+			slots?: Array<string>;
+		},
+	) => string;
+	/**
+	 * AI Follow-up ("Clarify with AI") params.
+	 *
+	 * @typedef {Object} AIFollowupParamsType
+	 * @property {string} [sourceField] Prior field name whose answer is clarified.
+	 * @property {string} [endpoint] POST endpoint returning `{ followupQuestion }`.
+	 * @property {string} [prompt] Optional instruction prompt sent to the endpoint.
+	 * @property {string} [placeholder] Textarea placeholder.
+	 */
+	/**
+	 * Create a "Clarify with AI" dynamic follow-up field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & AIFollowupParamsType} params
+	 * @returns {string}
+	 */
+	aiFollowup: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Prior field name whose answer is clarified.
+			 */
+			sourceField?: string;
+			/**
+			 * POST endpoint returning `{ followupQuestion }`.
+			 */
+			endpoint?: string;
+			/**
+			 * Optional instruction prompt sent to the endpoint.
+			 */
+			prompt?: string;
+			/**
+			 * Textarea placeholder.
+			 */
+			placeholder?: string;
+		},
+	) => string;
+	/**
+	 * Google Drive Picker params.
+	 *
+	 * @typedef {Object} GoogleDriveParamsType
+	 * @property {string} [clientId] Google OAuth 2.0 Client ID.
+	 * @property {string} [apiKey] Google Picker API key.
+	 * @property {string} [appId] Google Cloud project number / App ID.
+	 */
+	/**
+	 * Create a Google Drive Picker field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & GoogleDriveParamsType} params
+	 * @returns {string}
+	 */
+	googleDriveInput: (
+		name: string,
+		params: {
+			/**
+			 * The main question of the form field.
+			 */
+			question: string;
+			/**
+			 * When set, the field becomes required.
+			 */
+			required?: true;
+			/**
+			 * Any extra information that the user may need to fill out the form.
+			 */
+			description?: string;
+			/**
+			 * When set to `"sm"`, the font sizes of the question, description, and answer are made smaller.
+			 */
+			fieldSize?: "sm";
+			/**
+			 * When set to `"classic"`, the question and description of the form field are made smaller.
+			 */
+			labelStyle?: "classic";
+			/**
+			 * When set, the question and description of the form field are made smaller.
+			 */
+			subfield?: true;
+			/**
+			 * When set, the input is disabled.
+			 */
+			disabled?: true;
+			/**
+			 * When set, the input will be automatically focused when the parent slide becomes active, or immediately after page load.
+			 */
+			autofocus?: true;
+			/**
+			 * The id attribute of the form field.
+			 */
+			id?: string;
+			/**
+			 * The CSS class names of the form field.
+			 */
+			classNames?: Array<string>;
+			/**
+			 * Other HTML attributes of the form field.
+			 */
+			attrs?: {
+				/**
+				 * The name of the attribute.
+				 */
+				name: string;
+				/**
+				 * The value of the attribute.
+				 */
+				value: string;
+			}[];
+			/**
+			 * Display condition for the form field.
+			 */
+			displayCondition?: {
+				/**
+				 * The names of the form fields or data to use in the condition.
+				 */
+				dependencies: Array<string>;
+				/**
+				 * The actual condition.
+				 */
+				condition: string;
+			};
+		} & {
+			/**
+			 * Google OAuth 2.0 Client ID.
+			 */
+			clientId?: string;
+			/**
+			 * Google Picker API key.
+			 */
+			apiKey?: string;
+			/**
+			 * Google Cloud project number / App ID.
+			 */
+			appId?: string;
+		},
+	) => string;
+	/**
+	 * Slide media params (per-slide image & video placements).
+	 *
+	 * @typedef {"stack"|"float-left"|"float-right"|"split-left"|"split-right"|"wallpaper"} SlideImageLayoutType
+	 */
+	/**
+	 * Define initial form variables (e.g. `{ score: 0, price: 0 }`)
+	 * usable in calculation rules, live `{$ score $}` bindings, jump conditions,
+	 * conditional endings, and dynamic Payment amounts.
+	 *
+	 * @param {Object.<string, number|string>} vars
+	 * @returns {string}
+	 */
+	variables: (vars: { [x: string]: number | string }) => string;
+	/**
+	 * Helper to emit slide media, video, calculation, and time-estimate directives.
+	 *
+	 * @param {Object} params
+	 * @param {Array.<string>} templateChunks
+	 */
+	_pushSlideMediaParams: (params: any, templateChunks: Array<string>) => void;
+	/**
 	 * Slide params.
 	 *
 	 * @typedef {Object} SlideParamsType
@@ -2580,6 +3704,11 @@ export class Composer {
 	 * @property {"start"|"center"|"end"|"stretch"} [buttonAlignment] Set the alignment of this slide's CTA button.
 	 * @property {true} [post] If set, posts form data up to this slide when going to the next one.
 	 * @property {true} [disablePrevious] If set, disables the previous button.
+	 * @property {string} [image] URL or path of an image to display on this slide.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the slide image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 	/**
 	 * Create a slide.
@@ -2608,6 +3737,32 @@ export class Composer {
 		 * If set, disables the previous button.
 		 */
 		disablePrevious?: true;
+		/**
+		 * URL or path of an image to display on this slide.
+		 */
+		image?: string;
+		/**
+		 * Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+		 */
+		imageLayout?:
+			| "stack"
+			| "float-left"
+			| "float-right"
+			| "split-left"
+			| "split-right"
+			| "wallpaper";
+		/**
+		 * Accessible alt text for the slide image.
+		 */
+		imageAlt?: string;
+		/**
+		 * CSS object-position focal point (e.g. `"50% 35%"`).
+		 */
+		imageFocalPoint?: string;
+		/**
+		 * Brightness percentage `0`–`200` (default `100`).
+		 */
+		imageBrightness?: number;
 	}) => string;
 	/**
 	 * Start slide params.
@@ -2615,6 +3770,11 @@ export class Composer {
 	 * @typedef {Object} StartSlideParamsType
 	 * @property {string} [buttonText] Custom text for the start button.
 	 * @property {"start"|"center"|"end"|"stretch"} [buttonAlignment] Set the alignment of this slide's CTA button.
+	 * @property {string} [image] URL or path of an image to display on the welcome screen.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the welcome screen image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 	/**
 	 * Create a start slide.
@@ -2631,12 +3791,43 @@ export class Composer {
 		 * Set the alignment of this slide's CTA button.
 		 */
 		buttonAlignment?: "start" | "center" | "end" | "stretch";
+		/**
+		 * URL or path of an image to display on the welcome screen.
+		 */
+		image?: string;
+		/**
+		 * Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+		 */
+		imageLayout?:
+			| "stack"
+			| "float-left"
+			| "float-right"
+			| "split-left"
+			| "split-right"
+			| "wallpaper";
+		/**
+		 * Accessible alt text for the welcome screen image.
+		 */
+		imageAlt?: string;
+		/**
+		 * CSS object-position focal point (e.g. `"50% 35%"`).
+		 */
+		imageFocalPoint?: string;
+		/**
+		 * Brightness percentage `0`–`200` (default `100`).
+		 */
+		imageBrightness?: number;
 	}) => string;
 	/**
 	 * End slide params.
 	 *
 	 * @typedef {Object} EndSlideParamsType
 	 * @property {string} [redirectUrl] URL to redirect to from the end slide.
+	 * @property {string} [image] URL or path of an image to display on the end screen.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the end screen image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 	/**
 	 * Create an end slide.
@@ -2649,6 +3840,32 @@ export class Composer {
 		 * URL to redirect to from the end slide.
 		 */
 		redirectUrl?: string;
+		/**
+		 * URL or path of an image to display on the end screen.
+		 */
+		image?: string;
+		/**
+		 * Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+		 */
+		imageLayout?:
+			| "stack"
+			| "float-left"
+			| "float-right"
+			| "split-left"
+			| "split-right"
+			| "wallpaper";
+		/**
+		 * Accessible alt text for the end screen image.
+		 */
+		imageAlt?: string;
+		/**
+		 * CSS object-position focal point (e.g. `"50% 35%"`).
+		 */
+		imageFocalPoint?: string;
+		/**
+		 * Brightness percentage `0`–`200` (default `100`).
+		 */
+		imageBrightness?: number;
 	}) => string;
 	/**
 	 * Create a data-block.

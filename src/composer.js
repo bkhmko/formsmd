@@ -785,16 +785,17 @@ class Composer {
 			`${name}${params.required ? "*" : ""} = ChoiceInput(`,
 		].concat(composeSharedFieldParams(params, formDelimiter));
 
-		// Add the other params
+		// Add the other params (escape literal commas in choice labels so parser doesn't split them)
+		const escapeChoiceComma = (str) => String(str).replace(/,/g, "%2C");
 		const choicesString = params.choices
 			.map((choice) => {
 				if (typeof choice === "string") {
-					return choice;
+					return escapeChoiceComma(choice);
 				}
 				if (choice.value !== undefined) {
-					return `"${choice.value}" ${choice.label}`;
+					return `"${escapeChoiceComma(choice.value)}" ${escapeChoiceComma(choice.label)}`;
 				}
-				return choice.label;
+				return escapeChoiceComma(choice.label);
 			})
 			.join(", ");
 		templateChunks.push(`\t${formDelimiter}choices = ${choicesString}`);
@@ -811,6 +812,33 @@ class Composer {
 		if (params.checked !== undefined) {
 			templateChunks.push(
 				`\t${formDelimiter}checked = ${params.checked.join(", ")}`,
+			);
+		}
+		if (params.randomize !== undefined) {
+			templateChunks.push(`\t${formDelimiter}randomize`);
+		}
+		if (params.otherOption !== undefined) {
+			templateChunks.push(
+				typeof params.otherOption === "string"
+					? `\t${formDelimiter}otheroption = ${params.otherOption}`
+					: `\t${formDelimiter}otheroption`,
+			);
+		}
+		if (params.noneOption !== undefined) {
+			templateChunks.push(
+				typeof params.noneOption === "string"
+					? `\t${formDelimiter}noneoption = ${params.noneOption}`
+					: `\t${formDelimiter}noneoption`,
+			);
+		}
+		if (params.minSelections !== undefined) {
+			templateChunks.push(
+				`\t${formDelimiter}minselections = ${params.minSelections}`,
+			);
+		}
+		if (params.maxSelections !== undefined) {
+			templateChunks.push(
+				`\t${formDelimiter}maxselections = ${params.maxSelections}`,
 			);
 		}
 
@@ -904,6 +932,33 @@ class Composer {
 		if (params.checked !== undefined) {
 			templateChunks.push(
 				`\t${formDelimiter}checked = ${params.checked.join(", ")}`,
+			);
+		}
+		if (params.randomize !== undefined) {
+			templateChunks.push(`\t${formDelimiter}randomize`);
+		}
+		if (params.otherOption !== undefined) {
+			templateChunks.push(
+				typeof params.otherOption === "string"
+					? `\t${formDelimiter}otheroption = ${params.otherOption}`
+					: `\t${formDelimiter}otheroption`,
+			);
+		}
+		if (params.noneOption !== undefined) {
+			templateChunks.push(
+				typeof params.noneOption === "string"
+					? `\t${formDelimiter}noneoption = ${params.noneOption}`
+					: `\t${formDelimiter}noneoption`,
+			);
+		}
+		if (params.minSelections !== undefined) {
+			templateChunks.push(
+				`\t${formDelimiter}minselections = ${params.minSelections}`,
+			);
+		}
+		if (params.maxSelections !== undefined) {
+			templateChunks.push(
+				`\t${formDelimiter}maxselections = ${params.maxSelections}`,
 			);
 		}
 
@@ -1357,6 +1412,508 @@ class Composer {
 	};
 
 	/**
+	 * Helper to format a generic extended form field block in Composer.
+	 *
+	 * @param {string} name
+	 * @param {string} fieldType
+	 * @param {Object} params
+	 * @param {Array.<string>} extraChunks
+	 * @returns {string}
+	 */
+	_composeField = (name, fieldType, params, extraChunks) => {
+		const instance = this;
+		const formDelimiter =
+			instance.settings.formDelimiter !== "\n"
+				? `${instance.settings.formDelimiter} `
+				: "";
+		const templateChunks = [
+			`${name}${params.required ? "*" : ""} = ${fieldType}(`,
+		]
+			.concat(composeSharedFieldParams(params, formDelimiter))
+			.concat(extraChunks);
+
+		templateChunks.push(")");
+		const attrs = composeAttrs(params);
+		if (attrs.length > 0) {
+			templateChunks.unshift(`[${attrs.join(" ")}]`);
+		}
+		if (params.displayCondition !== undefined) {
+			templateChunks.unshift(`{% if ${params.displayCondition.condition} %}`);
+			templateChunks.unshift(
+				`::: [{$ ${params.displayCondition.dependencies.join(" ")} $}]`,
+			);
+			templateChunks.push("{% endif %}");
+			templateChunks.push(":::");
+		}
+		const result = `\n${templateChunks.join("\n")}\n`;
+		instance.template += result;
+		return result;
+	};
+
+	/**
+	 * Address input params.
+	 *
+	 * @typedef {Object} AddressInputParamsType
+	 * @property {true} [hideAddress2] Hide the Address line 2 input.
+	 * @property {string} [defaultCountry] Default country text value.
+	 */
+
+	/**
+	 * Create an address field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & AddressInputParamsType} params
+	 * @returns {string}
+	 */
+	addressInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.hideAddress2) {
+			extra.push(`\t${d}hideaddress2`);
+		}
+		if (params.defaultCountry !== undefined) {
+			extra.push(`\t${d}defaultcountry = ${params.defaultCountry}`);
+		}
+		return this._composeField(name, "AddressInput", params, extra);
+	};
+
+	/**
+	 * Slider input params.
+	 *
+	 * @typedef {Object} SliderInputParamsType
+	 * @property {number} [min] Minimum value. Default `0`.
+	 * @property {number} [max] Maximum value. Default `100`.
+	 * @property {number} [step] Step increment. Default `1`.
+	 * @property {number} [value] Initial value.
+	 * @property {string} [unit] Prefix unit label (e.g. `"$"`).
+	 * @property {string} [unitEnd] Suffix unit label (e.g. `"%"`).
+	 * @property {string} [labelStart] Left endpoint caption.
+	 * @property {string} [labelEnd] Right endpoint caption.
+	 */
+
+	/**
+	 * Create a slider range field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SliderInputParamsType} params
+	 * @returns {string}
+	 */
+	sliderInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.min !== undefined) {
+			extra.push(`\t${d}min = ${params.min}`);
+		}
+		if (params.max !== undefined) {
+			extra.push(`\t${d}max = ${params.max}`);
+		}
+		if (params.step !== undefined) {
+			extra.push(`\t${d}step = ${params.step}`);
+		}
+		if (params.value !== undefined) {
+			extra.push(`\t${d}value = ${params.value}`);
+		}
+		if (params.unit !== undefined) {
+			extra.push(`\t${d}unit = ${params.unit}`);
+		}
+		if (params.unitEnd !== undefined) {
+			extra.push(`\t${d}unitend = ${params.unitEnd}`);
+		}
+		if (params.labelStart !== undefined) {
+			extra.push(`\t${d}labelstart = ${params.labelStart}`);
+		}
+		if (params.labelEnd !== undefined) {
+			extra.push(`\t${d}labelend = ${params.labelEnd}`);
+		}
+		return this._composeField(name, "SliderInput", params, extra);
+	};
+
+	/**
+	 * Ranking input params.
+	 *
+	 * @typedef {Object} RankingInputParamsType
+	 * @property {Array.<string|OptionChoiceType>} choices Items to rank.
+	 */
+
+	/**
+	 * Create a drag-and-drop ranking field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & RankingInputParamsType} params
+	 * @returns {string}
+	 */
+	rankingInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.choices !== undefined) {
+			const formatted = params.choices
+				.map((c) => (typeof c === "string" ? c : `"${c.value}" ${c.label}`))
+				.join(", ");
+			extra.push(`\t${d}choices = ${formatted}`);
+		}
+		return this._composeField(name, "RankingInput", params, extra);
+	};
+
+	/**
+	 * Matrix input params.
+	 *
+	 * @typedef {Object} MatrixInputParamsType
+	 * @property {Array.<string|OptionChoiceType>} rows Row items.
+	 * @property {Array.<string|OptionChoiceType>} columns Column choices.
+	 * @property {true} [multiple] Allow multiple selections per row.
+	 */
+
+	/**
+	 * Create a matrix grid field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MatrixInputParamsType} params
+	 * @returns {string}
+	 */
+	matrixInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.rows !== undefined) {
+			const formatted = params.rows
+				.map((r) => (typeof r === "string" ? r : `"${r.value}" ${r.label}`))
+				.join(", ");
+			extra.push(`\t${d}rows = ${formatted}`);
+		}
+		if (params.columns !== undefined) {
+			const formatted = params.columns
+				.map((c) => (typeof c === "string" ? c : `"${c.value}" ${c.label}`))
+				.join(", ");
+			extra.push(`\t${d}columns = ${formatted}`);
+		}
+		if (params.multiple) {
+			extra.push(`\t${d}multiple`);
+		}
+		return this._composeField(name, "MatrixInput", params, extra);
+	};
+
+	/**
+	 * Signature input params.
+	 *
+	 * @typedef {Object} SignatureInputParamsType
+	 * @property {string} [placeholder] Placeholder text inside the signature box.
+	 */
+
+	/**
+	 * Create a signature drawing pad field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SignatureInputParamsType} params
+	 * @returns {string}
+	 */
+	signatureInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.placeholder !== undefined) {
+			extra.push(`\t${d}placeholder = ${params.placeholder}`);
+		}
+		return this._composeField(name, "SignatureInput", params, extra);
+	};
+
+	/**
+	 * Media capture input params.
+	 *
+	 * @typedef {Object} MediaInputParamsType
+	 * @property {number} [maxDuration] Max recording length in seconds (5–600). Default `120`.
+	 */
+
+	/**
+	 * Create a video answer recorder field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MediaInputParamsType} params
+	 * @returns {string}
+	 */
+	videoInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.maxDuration !== undefined) {
+			extra.push(`\t${d}maxduration = ${params.maxDuration}`);
+		}
+		return this._composeField(name, "VideoInput", params, extra);
+	};
+
+	/**
+	 * Create an audio answer recorder field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & MediaInputParamsType} params
+	 * @returns {string}
+	 */
+	audioInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.maxDuration !== undefined) {
+			extra.push(`\t${d}maxduration = ${params.maxDuration}`);
+		}
+		return this._composeField(name, "AudioInput", params, extra);
+	};
+
+	/**
+	 * Payment input params.
+	 *
+	 * @typedef {Object} PaymentInputParamsType
+	 * @property {number|string} [amount] Amount to charge.
+	 * @property {string} [amountVar] Variable name (e.g. `"price"`) whose live numeric value drives the amount.
+	 * @property {string} [currency] ISO currency code (e.g. `"USD"`, `"EUR"`).
+	 * @property {string} [itemName] Line item title.
+	 * @property {"stripe"|"paypal"|"demo"} [provider] Payment provider label.
+	 * @property {string} [recurring] Billing interval (e.g. `"month"` or `"year"`).
+	 * @property {string} [checkoutUrl] External Stripe Payment Link or PayPal checkout URL.
+	 */
+
+	/**
+	 * Create a payment checkout block.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & PaymentInputParamsType} params
+	 * @returns {string}
+	 */
+	paymentInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.amount !== undefined) {
+			extra.push(`\t${d}amount = ${params.amount}`);
+		}
+		if (params.amountVar !== undefined) {
+			extra.push(`\t${d}amountvar = ${params.amountVar}`);
+		}
+		if (params.currency !== undefined) {
+			extra.push(`\t${d}currency = ${params.currency}`);
+		}
+		if (params.itemName !== undefined) {
+			extra.push(`\t${d}itemname = ${params.itemName}`);
+		}
+		if (params.provider !== undefined) {
+			extra.push(`\t${d}provider = ${params.provider}`);
+		}
+		if (params.recurring !== undefined) {
+			extra.push(`\t${d}recurring = ${params.recurring}`);
+		}
+		if (params.checkoutUrl !== undefined) {
+			extra.push(`\t${d}checkouturl = ${params.checkoutUrl}`);
+		}
+		return this._composeField(name, "PaymentInput", params, extra);
+	};
+
+	/**
+	 * Scheduling input params.
+	 *
+	 * @typedef {Object} SchedulingInputParamsType
+	 * @property {string} [url] External Calendly, Cal.com, or Google Calendar booking URL.
+	 * @property {number} [duration] Meeting duration in minutes (built-in picker). Default `30`.
+	 * @property {Array.<string>} [slots] Available time slots (built-in picker).
+	 */
+
+	/**
+	 * Create a scheduling / booking block.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & SchedulingInputParamsType} params
+	 * @returns {string}
+	 */
+	schedulingInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.url !== undefined) {
+			extra.push(`\t${d}url = ${params.url}`);
+		}
+		if (params.duration !== undefined) {
+			extra.push(`\t${d}duration = ${params.duration}`);
+		}
+		if (params.slots !== undefined) {
+			extra.push(`\t${d}slots = ${params.slots.join(", ")}`);
+		}
+		return this._composeField(name, "SchedulingInput", params, extra);
+	};
+
+	/**
+	 * AI Follow-up ("Clarify with AI") params.
+	 *
+	 * @typedef {Object} AIFollowupParamsType
+	 * @property {string} [sourceField] Prior field name whose answer is clarified.
+	 * @property {string} [endpoint] POST endpoint returning `{ followupQuestion }`.
+	 * @property {string} [prompt] Optional instruction prompt sent to the endpoint.
+	 * @property {string} [placeholder] Textarea placeholder.
+	 */
+
+	/**
+	 * Create a "Clarify with AI" dynamic follow-up field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & AIFollowupParamsType} params
+	 * @returns {string}
+	 */
+	aiFollowup = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.sourceField !== undefined) {
+			extra.push(`\t${d}sourcefield = ${params.sourceField}`);
+		}
+		if (params.endpoint !== undefined) {
+			extra.push(`\t${d}endpoint = ${params.endpoint}`);
+		}
+		if (params.prompt !== undefined) {
+			extra.push(`\t${d}prompt = ${params.prompt}`);
+		}
+		if (params.placeholder !== undefined) {
+			extra.push(`\t${d}placeholder = ${params.placeholder}`);
+		}
+		return this._composeField(name, "AIFollowup", params, extra);
+	};
+
+	/**
+	 * Google Drive Picker params.
+	 *
+	 * @typedef {Object} GoogleDriveParamsType
+	 * @property {string} [clientId] Google OAuth 2.0 Client ID.
+	 * @property {string} [apiKey] Google Picker API key.
+	 * @property {string} [appId] Google Cloud project number / App ID.
+	 */
+
+	/**
+	 * Create a Google Drive Picker field.
+	 *
+	 * @param {string} name
+	 * @param {FormFieldSharedParamsType & GoogleDriveParamsType} params
+	 * @returns {string}
+	 */
+	googleDriveInput = (name, params) => {
+		const d =
+			this.settings.formDelimiter !== "\n"
+				? `${this.settings.formDelimiter} `
+				: "";
+		const extra = [];
+		if (params.clientId !== undefined) {
+			extra.push(`\t${d}clientid = ${params.clientId}`);
+		}
+		if (params.apiKey !== undefined) {
+			extra.push(`\t${d}apikey = ${params.apiKey}`);
+		}
+		if (params.appId !== undefined) {
+			extra.push(`\t${d}appid = ${params.appId}`);
+		}
+		return this._composeField(name, "GoogleDrive", params, extra);
+	};
+
+	/**
+	 * Slide media params (per-slide image & video placements).
+	 *
+	 * @typedef {"stack"|"float-left"|"float-right"|"split-left"|"split-right"|"wallpaper"} SlideImageLayoutType
+	 */
+
+	/**
+	 * Define initial form variables (e.g. `{ score: 0, price: 0 }`)
+	 * usable in calculation rules, live `{$ score $}` bindings, jump conditions,
+	 * conditional endings, and dynamic Payment amounts.
+	 *
+	 * @param {Object.<string, number|string>} vars
+	 * @returns {string}
+	 */
+	variables = (vars) => {
+		return this.dataBlock({ _variables: vars });
+	};
+
+	/**
+	 * Helper to emit slide media, video, calculation, and time-estimate directives.
+	 *
+	 * @param {Object} params
+	 * @param {Array.<string>} templateChunks
+	 */
+	_pushSlideMediaParams = (params, templateChunks) => {
+		if (params.image !== undefined) {
+			templateChunks.push(`@@ image = ${params.image}`);
+		}
+		if (params.video !== undefined) {
+			templateChunks.push(`@@ video = ${params.video}`);
+		}
+		if (params.videoAutoplay) {
+			templateChunks.push("@@ video-autoplay = true");
+		}
+		if (params.videoLoop) {
+			templateChunks.push("@@ video-loop = true");
+		}
+		if (params.videoMuted) {
+			templateChunks.push("@@ video-muted = true");
+		}
+		if (params.videoControls === false) {
+			templateChunks.push("@@ video-controls = false");
+		}
+		const layout = params.mediaLayout || params.imageLayout;
+		if (layout !== undefined) {
+			templateChunks.push(`@@ image-layout = ${layout}`);
+		}
+		if (params.imageAlt !== undefined) {
+			templateChunks.push(`@@ image-alt = ${params.imageAlt}`);
+		}
+		if (params.imageFocalPoint !== undefined) {
+			templateChunks.push(`@@ image-focal-point = ${params.imageFocalPoint}`);
+		}
+		if (params.imageBrightness !== undefined) {
+			templateChunks.push(`@@ image-brightness = ${params.imageBrightness}`);
+		}
+		if (params.timeEstimate !== undefined) {
+			templateChunks.push(`@@ time-estimate = ${params.timeEstimate}`);
+		} else if (params.showTimeEstimate) {
+			templateChunks.push("@@ time-estimate = auto");
+		}
+		if (Array.isArray(params.calculations)) {
+			for (const calc of params.calculations) {
+				if (typeof calc === "string" && calc.trim()) {
+					templateChunks.push(`@@ calc = ${calc.trim()}`);
+				} else if (calc && typeof calc === "object" && calc.target) {
+					const opMap = {
+						add: "+=",
+						subtract: "-=",
+						multiply: "*=",
+						divide: "/=",
+						set: "=",
+					};
+					const sym = opMap[calc.op] || calc.op || "+=";
+					const cond = calc.when ? ` when ${calc.when}` : "";
+					templateChunks.push(
+						`@@ calc = ${calc.target} ${sym} ${calc.value}${cond}`,
+					);
+				}
+			}
+		}
+	};
+
+	/**
 	 * Slide params.
 	 *
 	 * @typedef {Object} SlideParamsType
@@ -1365,6 +1922,11 @@ class Composer {
 	 * @property {"start"|"center"|"end"|"stretch"} [buttonAlignment] Set the alignment of this slide's CTA button.
 	 * @property {true} [post] If set, posts form data up to this slide when going to the next one.
 	 * @property {true} [disablePrevious] If set, disables the previous button.
+	 * @property {string} [image] URL or path of an image to display on this slide.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the slide image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 
 	/**
@@ -1381,9 +1943,10 @@ class Composer {
 		}
 		var templateChunks = [];
 
-		// Add the slide and params
+		// Add the slide and params (ignore settings & standalone data blocks when checking for prior slide content)
 		if (
 			instance.template
+				.replace(/```data[\s\S]*?```/g, "")
 				.split("\n")
 				.filter((line) => !line.trim().startsWith("#!"))
 				.join("\n")
@@ -1406,6 +1969,10 @@ class Composer {
 		if (params.disablePrevious !== undefined) {
 			templateChunks.push("<< disable");
 		}
+		if (params.buttonText !== undefined) {
+			templateChunks.push(`@@ button-text = ${params.buttonText}`);
+		}
+		instance._pushSlideMediaParams(params, templateChunks);
 
 		// Create the result, add it to the template and return
 		const result = `\n${templateChunks.join("\n")}\n`;
@@ -1419,6 +1986,11 @@ class Composer {
 	 * @typedef {Object} StartSlideParamsType
 	 * @property {string} [buttonText] Custom text for the start button.
 	 * @property {"start"|"center"|"end"|"stretch"} [buttonAlignment] Set the alignment of this slide's CTA button.
+	 * @property {string} [image] URL or path of an image to display on the welcome screen.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the welcome screen image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 
 	/**
@@ -1435,9 +2007,10 @@ class Composer {
 		}
 		const templateChunks = [];
 
-		// Add the slide and params
+		// Add the slide and params (ignore settings & standalone data blocks when checking for prior slide content)
 		if (
 			instance.template
+				.replace(/```data[\s\S]*?```/g, "")
 				.split("\n")
 				.filter((line) => !line.trim().startsWith("#!"))
 				.join("\n")
@@ -1453,6 +2026,7 @@ class Composer {
 		if (params.buttonAlignment !== undefined) {
 			templateChunks.push(`=| ${params.buttonAlignment}`);
 		}
+		instance._pushSlideMediaParams(params, templateChunks);
 
 		// Create the result, add it to the template and return
 		const result = `\n${templateChunks.join("\n")}\n`;
@@ -1465,6 +2039,11 @@ class Composer {
 	 *
 	 * @typedef {Object} EndSlideParamsType
 	 * @property {string} [redirectUrl] URL to redirect to from the end slide.
+	 * @property {string} [image] URL or path of an image to display on the end screen.
+	 * @property {SlideImageLayoutType} [imageLayout] Slide media layout (`stack`, `float-left`, `float-right`, `split-left`, `split-right`, `wallpaper`).
+	 * @property {string} [imageAlt] Accessible alt text for the end screen image.
+	 * @property {string} [imageFocalPoint] CSS object-position focal point (e.g. `"50% 35%"`).
+	 * @property {number} [imageBrightness] Brightness percentage `0`–`200` (default `100`).
 	 */
 
 	/**
@@ -1481,9 +2060,10 @@ class Composer {
 		}
 		const templateChunks = [];
 
-		// Add the slide and params
+		// Add the slide and params (ignore settings & standalone data blocks when checking for prior slide content)
 		if (
 			instance.template
+				.replace(/```data[\s\S]*?```/g, "")
 				.split("\n")
 				.filter((line) => !line.trim().startsWith("#!"))
 				.join("\n")
@@ -1496,6 +2076,10 @@ class Composer {
 		} else {
 			templateChunks.push("-> end");
 		}
+		if (params.jumpCondition !== undefined) {
+			templateChunks.push(`@@ when = ${params.jumpCondition}`);
+		}
+		instance._pushSlideMediaParams(params, templateChunks);
 
 		// Create the result, add it to the template and return
 		const result = `\n${templateChunks.join("\n")}\n`;

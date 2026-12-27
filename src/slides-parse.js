@@ -1,9 +1,83 @@
 "use strict";
 
 const { formFieldPattern } = require("./form-field-create");
-const { unescape } = require("./helpers");
+const { isSafeUrl, renderNunjucksTemplate, unescape } = require("./helpers");
 const { getTranslation } = require("./translations");
 var nunjucks = require("nunjucks");
+
+function escapeRegExp(str) {
+	return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const validMediaLayouts = new Set([
+	"stack",
+	"float-left",
+	"float-right",
+	"split-left",
+	"split-right",
+	"wallpaper",
+]);
+
+function escapeAttr(val) {
+	return String(val)
+		.replace(/&/g, "&amp;")
+		.replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;");
+}
+
+/**
+ * Resolve a video URL into either an embed iframe URL (YouTube / Vimeo) or direct <video>.
+ *
+ * @param {string} rawUrl
+ * @param {{autoplay: boolean, loop: boolean, muted: boolean}} opts
+ * @returns {{kind: "iframe"|"video", src: string}}
+ */
+function resolveVideoSource(rawUrl, opts) {
+	const url = String(rawUrl || "").trim();
+	const ytMatch = url.match(
+		/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/,
+	);
+	if (ytMatch) {
+		const id = ytMatch[1];
+		const params = new URLSearchParams();
+		if (opts.autoplay) {
+			params.set("autoplay", "1");
+		}
+		if (opts.muted) {
+			params.set("mute", "1");
+		}
+		if (opts.loop) {
+			params.set("loop", "1");
+			params.set("playlist", id);
+		}
+		params.set("rel", "0");
+		return {
+			kind: "iframe",
+			src: `https://www.youtube.com/embed/${id}?${params.toString()}`,
+		};
+	}
+	const vimeoMatch = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+	if (vimeoMatch) {
+		const id = vimeoMatch[1];
+		const params = new URLSearchParams();
+		if (opts.autoplay) {
+			params.set("autoplay", "1");
+		}
+		if (opts.muted) {
+			params.set("muted", "1");
+		}
+		if (opts.loop) {
+			params.set("loop", "1");
+		}
+		const qs = params.toString();
+		return {
+			kind: "iframe",
+			src: `https://player.vimeo.com/video/${id}${qs ? `?${qs}` : ""}`,
+		};
+	}
+	return { kind: "video", src: url };
+}
 
 const slideTemplate = `
 {% if isForm and isFormSlide %}
@@ -15,7 +89,23 @@ const slideTemplate = `
 	{% if pageProgress %}data-fmd-page-progress="{{ pageProgress }}"{% endif %}
 	{% if disablePrevBtn %}data-fmd-disable-prev-btn{% endif %}
 	{% if post %}data-fmd-post{% endif %}
+	{% if calcsAttr %}data-fmd-calcs="{{ calcsAttr }}"{% endif %}
+	{% if timeEstimate %}data-fmd-time-estimate="{{ timeEstimate }}"{% endif %}
+	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
+	{% if media and media.videoSrc %}
+	<div class="fmd-slide-media fmd-slide-media-has-video">
+		{% if media.videoKind == "iframe" %}
+		<iframe src="{{ media.videoSrc }}" title="{{ media.alt or 'Slide video' }}" class="fmd-slide-media-video fmd-slide-media-iframe" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>
+		{% else %}
+		<video src="{{ media.videoSrc }}" class="fmd-slide-media-video" playsinline{% if media.videoAutoplay %} autoplay{% endif %}{% if media.videoLoop %} loop{% endif %}{% if media.videoMuted %} muted{% endif %}{% if media.videoControls %} controls{% endif %}></video>
+		{% endif %}
+	</div>
+	{% elseif media and media.src %}
+	<div class="fmd-slide-media">
+		<img src="{{ media.src }}" alt="{{ media.alt }}" class="fmd-slide-media-img" loading="lazy">
+	</div>
+	{% endif %}
 	<div class="fmd-grid">
 		{{ content }}
 		{% if startBtn %}
@@ -29,7 +119,9 @@ const slideTemplate = `
 		{% else %}
 		<div class="fmd-next-controls fmd-d-flex{% if buttonAlignment %} fmd-justify-content-{{ buttonAlignment }}{% endif %}">
 			<button type="submit" class="fmd-submit-btn fmd-btn fmd-btn-accent fmd-d-flex fmd-align-items-center fmd-justify-content-center">
-				{% if btnSettings.submitBtnText != "" %}
+				{% if slideBtnText %}
+				{{ slideBtnText }}
+				{% elseif btnSettings.submitBtnText != "" %}
 				{{ btnSettings.submitBtnText }}
 				{% else %}
 				{{ translations.formSubmitBtn }}
@@ -46,7 +138,23 @@ const slideTemplate = `
 	{% if jump and not isFirstSlide %}data-fmd-jump="{{ jump }}"{% endif %}
 	{% if pageProgress %}data-fmd-page-progress="{{ pageProgress }}"{% endif %}
 	{% if disablePrevBtn %}data-fmd-disable-prev-btn{% endif %}
+	{% if calcsAttr %}data-fmd-calcs="{{ calcsAttr }}"{% endif %}
+	{% if timeEstimate %}data-fmd-time-estimate="{{ timeEstimate }}"{% endif %}
+	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
+	{% if media and media.videoSrc %}
+	<div class="fmd-slide-media fmd-slide-media-has-video">
+		{% if media.videoKind == "iframe" %}
+		<iframe src="{{ media.videoSrc }}" title="{{ media.alt or 'Slide video' }}" class="fmd-slide-media-video fmd-slide-media-iframe" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>
+		{% else %}
+		<video src="{{ media.videoSrc }}" class="fmd-slide-media-video" playsinline{% if media.videoAutoplay %} autoplay{% endif %}{% if media.videoLoop %} loop{% endif %}{% if media.videoMuted %} muted{% endif %}{% if media.videoControls %} controls{% endif %}></video>
+		{% endif %}
+	</div>
+	{% elseif media and media.src %}
+	<div class="fmd-slide-media">
+		<img src="{{ media.src }}" alt="{{ media.alt }}" class="fmd-slide-media-img" loading="lazy">
+	</div>
+	{% endif %}
 	<div class="fmd-grid">
 		{{ content }}
 		{% if startBtn %}
@@ -60,7 +168,7 @@ const slideTemplate = `
 		{% else %}
 		<div class="fmd-next-controls fmd-d-flex{% if buttonAlignment %} fmd-justify-content-{{ buttonAlignment }}{% endif %}">
 			<button type="button" class="fmd-next-btn fmd-btn fmd-btn-accent fmd-d-flex fmd-align-items-center fmd-justify-content-center">
-				{{ translations.nextBtn }}
+				{% if slideBtnText %}{{ slideBtnText }}{% else %}{{ translations.nextBtn }}{% endif %}
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512" class="fmd-icon fmd-ms-2 fmd-hide-rtl" aria-hidden="true" focusable="false"><path d="M273 239c9.4 9.4 9.4 24.6 0 33.9L113 433c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l143-143L79 113c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0L273 239z"/></svg>
 				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512" class="fmd-icon fmd-ms-2 fmd-hide-ltr" aria-hidden="true" focusable="false"><path d="M47 239c-9.4 9.4-9.4 24.6 0 33.9L207 433c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9L97.9 256 241 113c9.4-9.4 9.4-24.6 0-33.9s-24.6-9.4-33.9 0L47 239z"/></svg>
 			</button>
@@ -74,8 +182,23 @@ const slideTemplate = `
 const endSlideTemplate = `
 <div
 	class="fmd-slide fmd-end-slide"
+	{% if jump %}data-fmd-jump="{{ jump }}"{% endif %}
 	{% if redirect %}data-fmd-redirect="{{ redirect }}"{% endif %}
+	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
+	{% if media and media.videoSrc %}
+	<div class="fmd-slide-media fmd-slide-media-has-video">
+		{% if media.videoKind == "iframe" %}
+		<iframe src="{{ media.videoSrc }}" title="{{ media.alt or 'Slide video' }}" class="fmd-slide-media-video fmd-slide-media-iframe" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>
+		{% else %}
+		<video src="{{ media.videoSrc }}" class="fmd-slide-media-video" playsinline{% if media.videoAutoplay %} autoplay{% endif %}{% if media.videoLoop %} loop{% endif %}{% if media.videoMuted %} muted{% endif %}{% if media.videoControls %} controls{% endif %}></video>
+		{% endif %}
+	</div>
+	{% elseif media and media.src %}
+	<div class="fmd-slide-media">
+		<img src="{{ media.src }}" alt="{{ media.alt }}" class="fmd-slide-media-img" loading="lazy">
+	</div>
+	{% endif %}
 	<div class="fmd-grid">
 		{{ content }}
 		{% if btnSettings.showRestartBtn %}
@@ -118,8 +241,25 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 	let post = false;
 	let buttonAlignment = "";
 	let startBtn = "";
+	let slideBtnText = "";
 	let redirect = "";
 	let slideType = "body";
+	const calcs = [];
+	let timeEstimate = "";
+	const media = {
+		src: "",
+		videoRaw: "",
+		videoSrc: "",
+		videoKind: "video",
+		videoAutoplay: false,
+		videoLoop: false,
+		videoMuted: false,
+		videoControls: true,
+		layout: "stack",
+		alt: "",
+		focalPoint: "",
+		brightness: "",
+	};
 
 	// Check if slide should be <form> or <div>
 	if (isForm) {
@@ -157,7 +297,8 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 			// End slides that redirect to a link are defined using the line
 			// "-> END -> <link to redirect to>"
 			else if (line.match(/^end\s*->(.*)\s*$/i)) {
-				redirect = line.slice(3).trim().slice(2).trim();
+				const rawRedirect = line.slice(3).trim().slice(2).trim();
+				redirect = isSafeUrl(rawRedirect) ? escapeAttr(rawRedirect) : "";
 				slideType = "end";
 			}
 			// Otherwise, set jump condition
@@ -208,70 +349,161 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				);
 			}
 		}
+		// Get slide directives (provided using "@@ key = value" or "@@ flag")
+		else if (line.trim().startsWith("@@")) {
+			const directive = line.trim().slice(2).trim();
+			const eqIdx = directive.indexOf("=");
+			const key = (eqIdx !== -1 ? directive.slice(0, eqIdx) : directive)
+				.trim()
+				.toLowerCase();
+			const value = eqIdx !== -1 ? directive.slice(eqIdx + 1).trim() : "true";
+			if (key === "image" && value) {
+				media.src = escapeAttr(value);
+			} else if (key === "video" && value) {
+				media.videoRaw = value;
+			} else if (key === "video-autoplay") {
+				media.videoAutoplay = value !== "false";
+			} else if (key === "video-loop") {
+				media.videoLoop = value !== "false";
+			} else if (key === "video-muted") {
+				media.videoMuted = value !== "false";
+			} else if (key === "video-controls") {
+				media.videoControls = value !== "false";
+			} else if ((key === "image-layout" || key === "media-layout") && value) {
+				const normalized = value.toLowerCase();
+				if (validMediaLayouts.has(normalized)) {
+					media.layout = normalized;
+				} else {
+					console.warn(
+						`[SLIDES] "${value}" is not a valid image-layout (use stack, float-left, float-right, split-left, split-right, or wallpaper).`,
+					);
+				}
+			} else if (key === "image-alt" || key === "media-alt") {
+				media.alt = escapeAttr(value);
+			} else if (key === "image-focal-point" && value) {
+				media.focalPoint = escapeAttr(value);
+			} else if (key === "image-brightness" && value) {
+				const num = Number(value);
+				if (!Number.isNaN(num) && num >= 0 && num <= 200) {
+					media.brightness = String(Math.round(num));
+				}
+			} else if (key === "calc" && value) {
+				calcs.push(value);
+			} else if (key === "when" && value) {
+				jump = value.replace(/"/g, "'");
+			} else if (key === "time-estimate" && value) {
+				timeEstimate = escapeAttr(value);
+			} else if (key === "button-text" && value) {
+				slideBtnText = escapeAttr(value);
+			}
+		}
 		// Otherwise, add the raw line to the content
 		else {
 			content.push(rawLine);
 		}
 	}
 
-	// Use Nunjucks to create the parsed template
+	if (media.videoRaw) {
+		const resolved = resolveVideoSource(media.videoRaw, {
+			autoplay: media.videoAutoplay || media.layout === "wallpaper",
+			loop: media.videoLoop || media.layout === "wallpaper",
+			muted: media.videoMuted || media.layout === "wallpaper",
+		});
+		media.videoKind = resolved.kind;
+		media.videoSrc = escapeAttr(resolved.src);
+		if (media.layout === "wallpaper") {
+			media.videoAutoplay = true;
+			media.videoLoop = true;
+			media.videoMuted = true;
+			media.videoControls = false;
+		}
+	}
+	const hasMedia = Boolean(media.src || media.videoSrc);
+	const calcsAttr = calcs.length > 0 ? escapeAttr(JSON.stringify(calcs)) : "";
+
+	// Use cached Nunjucks template
 	let parsedTemplate = "";
-	nunjucks.configure({ autoescape: false });
 	// For start slides, jump is ignored
 	if (slideType === "start") {
-		parsedTemplate = nunjucks.renderString(slideTemplate, {
-			isForm: isForm,
-			isFirstSlide: isFirstSlide,
-			content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
-			isFormSlide: isFormSlide,
-			jump: "",
-			pageProgress: pageProgress,
-			buttonAlignment: buttonAlignment,
-			btnSettings: btnSettings,
-			disablePrevBtn: disablePrevBtn,
-			post: post,
-			startBtn: startBtn,
-			translations: {
-				formSubmitBtn: getTranslation(localization, "form-submit-btn"),
-				nextBtn: getTranslation(localization, "next-btn"),
+		parsedTemplate = renderNunjucksTemplate(
+			nunjucks,
+			slideTemplate,
+			{
+				isForm: isForm,
+				isFirstSlide: isFirstSlide,
+				content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
+				isFormSlide: isFormSlide,
+				jump: "",
+				pageProgress: pageProgress,
+				buttonAlignment: buttonAlignment,
+				btnSettings: btnSettings,
+				disablePrevBtn: disablePrevBtn,
+				post: post,
+				startBtn: startBtn,
+				slideBtnText: "",
+				calcsAttr: calcsAttr,
+				timeEstimate: timeEstimate,
+				media: hasMedia ? media : null,
+				translations: {
+					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
+					nextBtn: getTranslation(localization, "next-btn"),
+				},
 			},
-		});
+			true,
+		);
 	}
 	// For body slides, start button is ignored
 	else if (slideType === "body") {
-		parsedTemplate = nunjucks.renderString(slideTemplate, {
-			isForm: isForm,
-			isFirstSlide: isFirstSlide,
-			content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
-			isFormSlide: isFormSlide,
-			jump: jump,
-			pageProgress: pageProgress,
-			buttonAlignment: buttonAlignment,
-			btnSettings: btnSettings,
-			disablePrevBtn: disablePrevBtn,
-			post: post,
-			startBtn: "",
-			translations: {
-				formSubmitBtn: getTranslation(localization, "form-submit-btn"),
-				nextBtn: getTranslation(localization, "next-btn"),
+		parsedTemplate = renderNunjucksTemplate(
+			nunjucks,
+			slideTemplate,
+			{
+				isForm: isForm,
+				isFirstSlide: isFirstSlide,
+				content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
+				isFormSlide: isFormSlide,
+				jump: jump,
+				pageProgress: pageProgress,
+				buttonAlignment: buttonAlignment,
+				btnSettings: btnSettings,
+				disablePrevBtn: disablePrevBtn,
+				post: post,
+				startBtn: "",
+				slideBtnText: slideBtnText,
+				calcsAttr: calcsAttr,
+				timeEstimate: timeEstimate,
+				media: hasMedia ? media : null,
+				translations: {
+					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
+					nextBtn: getTranslation(localization, "next-btn"),
+				},
 			},
-		});
+			true,
+		);
 	}
-	// For end slides, we only need the content and redirect
+	// For end slides, support optional conditional jump + redirect + media
 	else if (slideType === "end") {
-		parsedTemplate = nunjucks.renderString(endSlideTemplate, {
-			content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
-			redirect: redirect,
-			btnSettings: btnSettings,
-			translations: {
-				restartBtn: getTranslation(localization, "restart-btn"),
+		parsedTemplate = renderNunjucksTemplate(
+			nunjucks,
+			endSlideTemplate,
+			{
+				content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
+				jump: jump,
+				redirect: redirect,
+				media: hasMedia ? media : null,
+				btnSettings: btnSettings,
+				translations: {
+					restartBtn: getTranslation(localization, "restart-btn"),
+				},
 			},
-		});
+			true,
+		);
 	}
 
 	return {
 		template: parsedTemplate,
 		slideType: slideType,
+		hasCondition: Boolean(jump),
 	};
 }
 
@@ -295,11 +527,16 @@ function parseSlides(
 ) {
 	const startSlides = [];
 	const bodySlides = [];
-	let containsEndSlide = false;
+	const conditionalEndSlides = [];
+	let containsDefaultEndSlide = false;
 	let endSlide = "";
 
-	// Go through each slide
-	const templateSplit = template.split(slideDelimiter);
+	// Split only on standalone delimiter lines (so Markdown table separators like `| :--- |` don't split slides)
+	const delimRegex = new RegExp(
+		`^[ \\t]*${escapeRegExp(slideDelimiter)}[ \\t]*$`,
+		"m",
+	);
+	const templateSplit = template.split(delimRegex);
 	for (let i = 0; i < templateSplit.length; i++) {
 		const slide = templateSplit[i];
 		const isFirstSlide = i === 0 ? true : false;
@@ -315,38 +552,46 @@ function parseSlides(
 		} else if (parsedSlide.slideType === "body") {
 			bodySlides.push(parsedSlide.template);
 		} else if (parsedSlide.slideType === "end") {
-			containsEndSlide = true;
-			endSlide = parsedSlide.template;
+			if (parsedSlide.hasCondition) {
+				conditionalEndSlides.push(parsedSlide.template);
+			} else {
+				containsDefaultEndSlide = true;
+				endSlide = parsedSlide.template;
+			}
 		}
 	}
 
 	// Combine the start slides (if any) and body slides
-	const slides = startSlides.concat(bodySlides);
+	const slides = startSlides.concat(bodySlides, conditionalEndSlides);
 
-	// End slide will always be present (only the last one is used)
-	// If not overridden in the template, we use the default content
-	if (!containsEndSlide) {
-		nunjucks.configure({ autoescape: false });
-		endSlide = nunjucks.renderString(endSlideTemplate, {
-			content: isForm
-				? [
-						`<div class="fmd-text-center">`,
-						`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "form-submitted-title")}</h1>`,
-						`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "form-submitted-subtitle")}</p>`,
-						`</div>\n`,
-					].join("\n")
-				: [
-						`<div class="fmd-text-center">`,
-						`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "end-slide-title")}</h1>`,
-						`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "end-slide-subtitle")}</p>`,
-						`</div>\n`,
-					].join("\n"),
-			redirect: "",
-			btnSettings: btnSettings,
-			translations: {
-				restartBtn: getTranslation(localization, "restart-btn"),
+	// Default fallback end slide is always present
+	// If no unconditional end slide was provided, use the default content
+	if (!containsDefaultEndSlide) {
+		endSlide = renderNunjucksTemplate(
+			nunjucks,
+			endSlideTemplate,
+			{
+				content: isForm
+					? [
+							`<div class="fmd-text-center">`,
+							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "form-submitted-title")}</h1>`,
+							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "form-submitted-subtitle")}</p>`,
+							`</div>\n`,
+						].join("\n")
+					: [
+							`<div class="fmd-text-center">`,
+							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "end-slide-title")}</h1>`,
+							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "end-slide-subtitle")}</p>`,
+							`</div>\n`,
+						].join("\n"),
+				redirect: "",
+				btnSettings: btnSettings,
+				translations: {
+					restartBtn: getTranslation(localization, "restart-btn"),
+				},
 			},
-		});
+			true,
+		);
 	}
 	slides.push(endSlide);
 
