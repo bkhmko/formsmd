@@ -1,3 +1,4 @@
+// Modified from Forms.md (Apache-2.0) by bkhmko (2026)
 "use strict";
 
 const { isNumeric } = require("./helpers");

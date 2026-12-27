@@ -1,3 +1,5 @@
+> **Note:** This is a personal fork of [formsmd/formsmd](https://github.com/formsmd/formsmd) (forked from commit `9288ca5`, Apache License 2.0) maintained by [@bkhmko](https://github.com/bkhmko) for personal and internal use. It adds extended question types, slide media layouts, variables/scoring, embed widgets, security and bug fixes, and a local playground. It is not affiliated with or endorsed by the original Forms.md project.
+
 ![Forms.md cover image](https://res.cloudinary.com/dnriuttuy/image/upload/v1737557694/formsmd-og-image_qxkxec.png)
 
 # Forms.md: Developer-first, open source Typeform alternative
