@@ -75,19 +75,22 @@ function formFieldSetup(
 
 		// Validate the shared params and collect the rest
 		if (key === "question" && value) {
+			const decodedQuestion = value.replace(/&#124;/g, "|");
 			if (required) {
 				// Tokenize words without splitting inside HTML tags (e.g. <span data-fmd-bind-x></span>)
-				let question = value.match(/(?:<[^>]+>|\S)+/g) || [value];
+				let question = decodedQuestion.match(/(?:<[^>]+>|\S)+/g) || [
+					decodedQuestion,
+				];
 				const questionLastWord = question.pop();
 				question.push(
 					`<span class="fmd-text-nowrap" aria-hidden="true">${questionLastWord}<sup class="fmd-text-accent">*</sup></span><span class="fmd-visually-hidden">${questionLastWord} (${getTranslation(localization, "required")})</span>`,
 				);
 				validParams[key] = question.join(" ");
 			} else {
-				validParams[key] = value;
+				validParams[key] = decodedQuestion;
 			}
 		} else if (key === "description" && value) {
-			validParams[key] = value;
+			validParams[key] = value.replace(/&#124;/g, "|");
 		} else if (key === "fieldsize" && value && value === "sm") {
 			validParams[key] = value;
 		} else if (key === "subfield" && value) {
@@ -97,7 +100,8 @@ function formFieldSetup(
 		} else if (key === "autofocus" && value) {
 			validParams[key] = value;
 		} else {
-			restParams[key] = value;
+			restParams[key] =
+				typeof value === "string" ? value.replace(/&#124;/g, "|") : value;
 		}
 	}
 
@@ -578,8 +582,8 @@ function createSelectField(
 		} else if (key === "options" && value && typeof value === "string") {
 			const options = [];
 			for (let option of value.split(",")) {
-				// Skip empty options
-				option = unescape(option.trim());
+				// Skip empty options; decode escaped commas (%2C)
+				option = unescape(option.trim()).replace(/%2C/gi, ",");
 				if (!option) {
 					continue;
 				}

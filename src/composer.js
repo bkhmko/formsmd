@@ -708,15 +708,16 @@ class Composer {
 			);
 		}
 
+		const escapeComma = (str) => String(str).replace(/,/g, "%2C");
 		const optionsString = params.options
 			.map((option) => {
 				if (typeof option === "string") {
-					return option;
+					return escapeComma(option);
 				}
 				if (option.value !== undefined) {
-					return `"${option.value}" ${option.label}`;
+					return `"${escapeComma(option.value)}" ${escapeComma(option.label)}`;
 				}
-				return option.label;
+				return escapeComma(option.label);
 			})
 			.join(", ");
 		templateChunks.push(`\t${formDelimiter}options = ${optionsString}`);
@@ -906,14 +907,15 @@ class Composer {
 			`${name}${params.required ? "*" : ""} = PictureChoice(`,
 		].concat(composeSharedFieldParams(params, formDelimiter));
 
-		// Add the other params
+		// Add the other params (escape literal commas so parser doesn't split labels)
+		const escapePicComma = (str) => String(str).replace(/,/g, "%2C");
 		const choicesString = params.choices
 			.map((choice) => {
 				const baseChoice =
 					choice.value !== undefined
-						? `"${choice.value}" ${choice.label}`
-						: choice.label;
-				return `${baseChoice} && ${choice.image}`;
+						? `"${escapePicComma(choice.value)}" ${escapePicComma(choice.label)}`
+						: escapePicComma(choice.label);
+				return `${baseChoice} && ${escapePicComma(choice.image)}`;
 			})
 			.join(", ");
 		templateChunks.push(`\t${formDelimiter}choices = ${choicesString}`);
@@ -1571,8 +1573,11 @@ class Composer {
 				: "";
 		const extra = [];
 		if (params.choices !== undefined) {
+			const esc = (str) => String(str).replace(/,/g, "%2C");
 			const formatted = params.choices
-				.map((c) => (typeof c === "string" ? c : `"${c.value}" ${c.label}`))
+				.map((c) =>
+					typeof c === "string" ? esc(c) : `"${esc(c.value)}" ${esc(c.label)}`,
+				)
 				.join(", ");
 			extra.push(`\t${d}choices = ${formatted}`);
 		}
@@ -1601,15 +1606,20 @@ class Composer {
 				? `${this.settings.formDelimiter} `
 				: "";
 		const extra = [];
+		const esc = (str) => String(str).replace(/,/g, "%2C");
 		if (params.rows !== undefined) {
 			const formatted = params.rows
-				.map((r) => (typeof r === "string" ? r : `"${r.value}" ${r.label}`))
+				.map((r) =>
+					typeof r === "string" ? esc(r) : `"${esc(r.value)}" ${esc(r.label)}`,
+				)
 				.join(", ");
 			extra.push(`\t${d}rows = ${formatted}`);
 		}
 		if (params.columns !== undefined) {
 			const formatted = params.columns
-				.map((c) => (typeof c === "string" ? c : `"${c.value}" ${c.label}`))
+				.map((c) =>
+					typeof c === "string" ? esc(c) : `"${esc(c.value)}" ${esc(c.label)}`,
+				)
 				.join(", ");
 			extra.push(`\t${d}columns = ${formatted}`);
 		}

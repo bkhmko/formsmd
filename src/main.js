@@ -5035,6 +5035,9 @@ class Formsmd {
 			if (instance.options.paddingInlineHorizontal === 0) {
 				rootElemClass += " fmd-px-0";
 			}
+			if (instance.options.paddingInlineHorizontal < 36) {
+				rootElemClass += " fmd-compact-counter";
+			}
 
 			// Handle padding inline top
 			rootElemClass += " fmd-pt-custom";

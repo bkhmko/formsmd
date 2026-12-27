@@ -20,7 +20,7 @@ const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW", "VND", "CLP", "ISK"]);
 function parseListItems(raw) {
 	const items = [];
 	for (let item of raw.split(",")) {
-		item = unescape(item.trim());
+		item = unescape(item.trim()).replace(/%2C/gi, ",");
 		if (!item) {
 			continue;
 		}

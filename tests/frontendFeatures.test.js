@@ -586,4 +586,80 @@ describe("Frontend form-runner features (1-10)", () => {
 		expect(removedWidgets).toContain("wid-1");
 		delete window.turnstile;
 	});
+
+	test("escaped pipes and commas survive Composer -> Formsmd parsing across list fields", async () => {
+		const c = new Composer({ id: "escape-test" });
+		c.textInput("q1", {
+			question: "Pick A &#124; B",
+			description: "Either A &#124; B works",
+			placeholder: "foo &#124; bar",
+		});
+		c.slide();
+		c.selectBox("sel", {
+			question: "Choose",
+			options: ["Alpha, Beta", "Gamma &#124; Delta"],
+		});
+		c.slide();
+		c.rankingInput("rk", {
+			question: "Rank",
+			choices: ["Speed, latency", "Price &#124; value"],
+		});
+		c.slide();
+		c.matrixInput("mx", {
+			question: "Rate",
+			rows: ["UI, UX"],
+			columns: ["Good, great", "OK &#124; fine"],
+		});
+
+		const mount = document.createElement("div");
+		document.body.appendChild(mount);
+		const f = new Formsmd(c.template, mount, {
+			isFullPage: false,
+			paddingInlineHorizontal: 20,
+			saveState: false,
+		});
+		f.init();
+		await flushAsync();
+
+		expect(
+			mount
+				.querySelector(".fmd-root")
+				.classList.contains("fmd-compact-counter"),
+		).toBe(true);
+		expect(
+			mount.querySelector("label.fmd-form-question").textContent,
+		).toContain("Pick A | B");
+		expect(
+			mount.querySelector(".fmd-form-description").textContent.trim(),
+		).toBe("Either A | B works");
+		expect(mount.querySelector('input[name="q1"]').placeholder).toBe(
+			"foo | bar",
+		);
+
+		const selectOpts = Array.from(
+			mount.querySelectorAll('select[name="sel"] option'),
+		)
+			.filter((o) => o.value !== "")
+			.map((o) => o.textContent.trim());
+		expect(selectOpts).toEqual(["Alpha, Beta", "Gamma | Delta"]);
+
+		const rankItems = Array.from(
+			mount.querySelectorAll(".fmd-ranking-label"),
+		).map((el) => el.textContent.trim());
+		expect(rankItems).toEqual(["Speed, latency", "Price | value"]);
+
+		const matrixRows = Array.from(
+			mount.querySelectorAll(".fmd-matrix-row-header"),
+		).map((el) => el.textContent.trim());
+		expect(matrixRows).toEqual(["UI, UX"]);
+		const matrixCols = Array.from(
+			mount.querySelectorAll(".fmd-matrix-table thead th"),
+		)
+			.slice(1)
+			.map((el) => el.textContent.trim());
+		expect(matrixCols).toEqual(["Good, great", "OK | fine"]);
+
+		f.destroy();
+		mount.remove();
+	});
 });

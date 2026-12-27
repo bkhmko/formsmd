@@ -69,8 +69,9 @@ const htmlUnescapes = {
 	"&gt;": ">",
 	"&quot;": '"',
 	"&#39;": "'",
+	"&#124;": "|",
 };
-const reEscapedHtml = /&(?:amp|lt|gt|quot|#(0+)?39);/g;
+const reEscapedHtml = /&(?:amp|lt|gt|quot|#(0+)?39|#124);/g;
 const reHasEscapedHtml = RegExp(reEscapedHtml.source);
 
 function unescape(string) {
