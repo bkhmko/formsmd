@@ -24,11 +24,13 @@ const {
 	initAutoPartialCapture,
 	applyFormGating,
 	resolveHiddenFields,
+	applyHiddenFieldsToState,
 	emitAnalyticsEvent,
 	initAnalyticsTracking,
 	initEndScreenExtras,
 	initAntiSpamWidgets,
 	collectAntiSpamTokens,
+	resetAntiSpamWidgets,
 } = require("./form-features");
 const { createFormsmdWidgetAPI } = require("./widget");
 const {
@@ -842,7 +844,7 @@ class Formsmd {
 			});
 		}
 
-		// Re-render the bind <span> elements (respecting data-fmd-fallback when empty)
+		// Re-render the bind <span> elements (respecting data-fmd-fallback when empty/whitespace)
 		instance.container
 			.querySelectorAll(`span[data-fmd-bind-${name}]`)
 			.forEach((span) => {
@@ -850,17 +852,18 @@ class Formsmd {
 				const isEmpty =
 					rawVal === undefined ||
 					rawVal === null ||
-					rawVal === "" ||
+					(typeof rawVal === "string" && rawVal.trim() === "") ||
 					(Array.isArray(rawVal) && rawVal.length === 0);
-				if (isEmpty && span.hasAttribute("data-fmd-fallback")) {
-					span.innerText = span.getAttribute("data-fmd-fallback") || "";
-				} else {
-					span.innerText = isEmpty
-						? ""
-						: Array.isArray(rawVal)
-							? rawVal.join(", ")
-							: rawVal;
-				}
+				const resolved =
+					isEmpty && span.hasAttribute("data-fmd-fallback")
+						? span.getAttribute("data-fmd-fallback") || ""
+						: isEmpty
+							? ""
+							: Array.isArray(rawVal)
+								? rawVal.join(", ")
+								: rawVal;
+				span.textContent = String(resolved);
+				span.innerText = resolved;
 			});
 	};
 
@@ -1662,8 +1665,42 @@ class Formsmd {
 			const maxFiles = Number(e.target.getAttribute("data-fmd-max-files")) || 0;
 			const sizeLimitMb =
 				Number(formField && formField.getAttribute("data-fmd-size-limit")) || 0;
+			const acceptAttr = (e.target.getAttribute("accept") || "").trim();
 
-			// Bug fix where you can drag in a non-image file and have it be accepted
+			// Abort any previous in-flight direct upload for this field
+			instance.abortDirectFileUpload(fieldName);
+
+			const fileMatchesAccept = (f, acceptStr) => {
+				if (!acceptStr) {
+					return true;
+				}
+				const tokens = acceptStr
+					.split(",")
+					.map((t) => t.trim().toLowerCase())
+					.filter(Boolean);
+				if (tokens.length === 0) {
+					return true;
+				}
+				const fName = String(f.name || "").toLowerCase();
+				const fType = String(f.type || "").toLowerCase();
+				return tokens.some((tok) => {
+					if (tok === "*/*") {
+						return true;
+					}
+					if (tok === "image/*") {
+						return imageFileTypes.includes(fType);
+					}
+					if (tok.startsWith(".")) {
+						return fName.endsWith(tok);
+					}
+					if (tok.endsWith("/*")) {
+						return fType.startsWith(tok.slice(0, -1));
+					}
+					return fType === tok;
+				});
+			};
+
+			// Validate count, accept filter, and size limit across all selected files
 			let fileValid = true;
 			if (maxFiles > 0 && files.length > maxFiles) {
 				e.target.value = "";
@@ -1676,7 +1713,7 @@ class Formsmd {
 					);
 				}
 			} else if (
-				e.target.getAttribute("accept") === "image/*" &&
+				acceptAttr === "image/*" &&
 				files.some((f) => !imageFileTypes.includes(f.type))
 			) {
 				e.target.value = "";
@@ -1686,6 +1723,19 @@ class Formsmd {
 						formField,
 						`${instance.getIdPrefix()}id_${fieldName}-error`,
 						"Please select an image file",
+					);
+				}
+			} else if (
+				acceptAttr &&
+				files.some((f) => !fileMatchesAccept(f, acceptAttr))
+			) {
+				e.target.value = "";
+				fileValid = false;
+				if (formField) {
+					instance.addFieldError(
+						formField,
+						`${instance.getIdPrefix()}id_${fieldName}-error`,
+						`File type not allowed (accepted: ${acceptAttr})`,
 					);
 				}
 			} else if (
@@ -1815,8 +1865,8 @@ class Formsmd {
 		// Reset
 		if (fileInput && label && fileExistsSection) {
 			const name = fileInput.getAttribute("name");
-			if (instance._uploadedFiles && name) {
-				delete instance._uploadedFiles[name];
+			if (name) {
+				instance.abortDirectFileUpload(name);
 			}
 			fileInput.value = "";
 			instance.removeFieldErrors(e.target.closest(".fmd-form-field"));
@@ -1826,8 +1876,41 @@ class Formsmd {
 	};
 
 	/**
+	 * Abort any in-flight direct upload for a field and clear its uploaded state.
+	 *
+	 * @param {string} fieldName
+	 */
+	abortDirectFileUpload = (fieldName) => {
+		const instance = this;
+		if (!fieldName) {
+			return;
+		}
+		if (instance._fileUploadSeq) {
+			instance._fileUploadSeq[fieldName] =
+				(instance._fileUploadSeq[fieldName] || 0) + 1;
+		}
+		if (instance._fileUploadXhrs && instance._fileUploadXhrs[fieldName]) {
+			try {
+				instance._fileUploadXhrs[fieldName].abort();
+			} catch {
+				// Ignore
+			}
+			delete instance._fileUploadXhrs[fieldName];
+		}
+		if (instance._uploadedFiles) {
+			delete instance._uploadedFiles[fieldName];
+		}
+		if (instance._fileUploadStatus) {
+			delete instance._fileUploadStatus[fieldName];
+		}
+		if (instance.state && instance.state.formData) {
+			delete instance.state.formData[fieldName];
+		}
+	};
+
+	/**
 	 * Upload selected files directly to a signed URL or upload endpoint with
-	 * live XMLHttpRequest progress feedback.
+	 * live XMLHttpRequest progress feedback and race-safe cancellation.
 	 *
 	 * @param {string} fieldName
 	 * @param {Array.<File>} files
@@ -1846,7 +1929,19 @@ class Formsmd {
 		if (!instance._uploadedFiles) {
 			instance._uploadedFiles = {};
 		}
-		delete instance._uploadedFiles[fieldName];
+		if (!instance._fileUploadSeq) {
+			instance._fileUploadSeq = {};
+		}
+		if (!instance._fileUploadXhrs) {
+			instance._fileUploadXhrs = {};
+		}
+		if (!instance._fileUploadStatus) {
+			instance._fileUploadStatus = {};
+		}
+		instance.abortDirectFileUpload(fieldName);
+		const seq = (instance._fileUploadSeq[fieldName] || 0) + 1;
+		instance._fileUploadSeq[fieldName] = seq;
+		instance._fileUploadStatus[fieldName] = "pending";
 
 		const barWrap = document.createElement("span");
 		barWrap.className = "fmd-file-upload-progress";
@@ -1862,6 +1957,9 @@ class Formsmd {
 
 		try {
 			for (const file of files) {
+				if (instance._fileUploadSeq[fieldName] !== seq) {
+					return;
+				}
 				let targetUrl = uploadOpts.uploadUrl || "";
 				let method = uploadOpts.method || "POST";
 				let extraHeaders = { ...(uploadOpts.headers || {}) };
@@ -1873,6 +1971,9 @@ class Formsmd {
 						fieldName,
 						formId: instance.state.settings.id || "",
 					});
+					if (instance._fileUploadSeq[fieldName] !== seq) {
+						return;
+					}
 					targetUrl = signed.uploadUrl || signed.url || "";
 					method = signed.method || "PUT";
 					extraHeaders = { ...extraHeaders, ...(signed.headers || {}) };
@@ -1897,13 +1998,17 @@ class Formsmd {
 
 				const resText = await new Promise((resolve, reject) => {
 					const xhr = new XMLHttpRequest();
+					instance._fileUploadXhrs[fieldName] = xhr;
 					xhr.open(method, targetUrl, true);
 					for (const [k, v] of Object.entries(extraHeaders)) {
 						xhr.setRequestHeader(k, v);
 					}
 					if (xhr.upload) {
 						xhr.upload.onprogress = (ev) => {
-							if (ev.lengthComputable) {
+							if (
+								ev.lengthComputable &&
+								instance._fileUploadSeq[fieldName] === seq
+							) {
 								const pct = Math.min(
 									99,
 									Math.round(((completedBytes + ev.loaded) / totalBytes) * 100),
@@ -1914,40 +2019,73 @@ class Formsmd {
 						};
 					}
 					xhr.onload = () => {
+						if (instance._fileUploadXhrs[fieldName] === xhr) {
+							delete instance._fileUploadXhrs[fieldName];
+						}
 						if (xhr.status >= 200 && xhr.status < 300) {
 							resolve(xhr.responseText || "");
 						} else {
 							reject(new Error(`Upload failed (${xhr.status})`));
 						}
 					};
-					xhr.onerror = () => reject(new Error("Upload network error"));
+					xhr.onerror = () => {
+						if (instance._fileUploadXhrs[fieldName] === xhr) {
+							delete instance._fileUploadXhrs[fieldName];
+						}
+						reject(new Error("Upload network error"));
+					};
+					xhr.onabort = () => {
+						if (instance._fileUploadXhrs[fieldName] === xhr) {
+							delete instance._fileUploadXhrs[fieldName];
+						}
+						reject(new Error("__ABORTED__"));
+					};
 					xhr.send(body);
 				});
+
+				if (instance._fileUploadSeq[fieldName] !== seq) {
+					return;
+				}
 
 				completedBytes += file.size || 1;
 				let resolvedUrl = publicUrl;
 				if (!resolvedUrl && resText) {
 					try {
 						const parsed = JSON.parse(resText);
-						resolvedUrl = parsed.url || parsed.fileUrl || file.name;
+						resolvedUrl = parsed.url || parsed.fileUrl || "";
 					} catch {
-						resolvedUrl = file.name;
+						resolvedUrl = "";
 					}
 				}
-				uploadedResults.push({
+				const record = {
 					name: file.name,
 					size: file.size,
 					type: file.type,
-					url: resolvedUrl || file.name,
-				});
+					uploaded: true,
+				};
+				if (resolvedUrl) {
+					record.url = resolvedUrl;
+				}
+				uploadedResults.push(record);
 			}
 
+			if (instance._fileUploadSeq[fieldName] !== seq) {
+				return;
+			}
+			// Keep uploaded metadata ONLY in _uploadedFiles so postFormData doesn't send duplicates
 			instance._uploadedFiles[fieldName] = uploadedResults;
-			instance.state.formData[fieldName] = uploadedResults.map((r) => r.url);
+			instance._fileUploadStatus[fieldName] = "done";
 			fillEl.style.width = "100%";
 			pctEl.textContent = "Uploaded ✓";
 			barWrap.classList.add("fmd-file-upload-done");
 		} catch (err) {
+			if (
+				(err && err.message === "__ABORTED__") ||
+				instance._fileUploadSeq[fieldName] !== seq
+			) {
+				return;
+			}
+			instance._fileUploadStatus[fieldName] = "error";
 			pctEl.textContent = (err && err.message) || "Upload failed";
 			barWrap.classList.add("fmd-file-upload-error");
 			if (formField) {
@@ -2175,17 +2313,27 @@ class Formsmd {
 						isFormValid = false;
 						formFieldsWithError.push(formField);
 
-						// Add error
+						// Add error (match configured segmented date format when applicable)
 						const errorId = `${instance.getIdPrefix()}id_${name}-error`;
-						instance.addFieldError(
-							formField,
-							errorId,
-							getTranslation(
-								localization,
-								errorTranslationKey,
-								instance._activeMessages,
-							),
-						);
+						const customDateMsg =
+							instance._activeMessages &&
+							instance._activeMessages[errorTranslationKey];
+						const configuredDateFmt =
+							type === "date" && tfDateWrap
+								? tfDateWrap.getAttribute("data-fmd-date-format")
+								: "";
+						const dateErrorMsg = customDateMsg
+							? customDateMsg
+							: type === "date" &&
+								  configuredDateFmt &&
+								  configuredDateFmt !== "YYYY-MM-DD"
+								? `Please enter a valid date (${configuredDateFmt}).`
+								: getTranslation(
+										localization,
+										errorTranslationKey,
+										instance._activeMessages,
+									);
+						instance.addFieldError(formField, errorId, dateErrorMsg);
 
 						// Add WAI-ARIA tags to the input
 						formField
@@ -2198,13 +2346,30 @@ class Formsmd {
 				}
 				// File fields
 				else if (type === "file") {
-					const sizeLimit = Number(
-						formField.getAttribute("data-fmd-size-limit"),
-					);
-					const file = formField.querySelector(".fmd-form-file-input").files[0];
-					if (file) {
-						const fileSize = (file.size / 1024 / 1024).toFixed(4);
-						if (fileSize > sizeLimit) {
+					const uploadStatus =
+						instance._fileUploadStatus && instance._fileUploadStatus[name];
+					if (uploadStatus === "pending" || uploadStatus === "error") {
+						isFormValid = false;
+						formFieldsWithError.push(formField);
+						const errorId = `${instance.getIdPrefix()}id_${name}-error`;
+						instance.addFieldError(
+							formField,
+							errorId,
+							uploadStatus === "pending"
+								? "Please wait for the file upload to finish."
+								: "File upload failed. Please select the file again.",
+						);
+					} else {
+						const sizeLimit = Number(
+							formField.getAttribute("data-fmd-size-limit"),
+						);
+						const fileList = Array.from(
+							formField.querySelector(".fmd-form-file-input").files || [],
+						);
+						const oversized = fileList.some(
+							(f) => Number((f.size / 1024 / 1024).toFixed(4)) > sizeLimit,
+						);
+						if (oversized) {
 							isFormValid = false;
 							formFieldsWithError.push(formField);
 
@@ -2608,9 +2773,16 @@ class Formsmd {
 		);
 		formData.append("_submitted", new Date().toUTCString());
 
-		// Process all files first, then collect anti-spam tokens and POST
+		// Process all files first, then collect anti-spam tokens (final submits only) and POST
+		const isFinalSubmit = Boolean(end);
+		const finalizePost = (result) => {
+			if (isFinalSubmit) {
+				resetAntiSpamWidgets(instance);
+			}
+			return result;
+		};
 		return processFiles()
-			.then(() => collectAntiSpamTokens(instance, formData))
+			.then(() => collectAntiSpamTokens(instance, formData, isFinalSubmit))
 			.then(() => {
 				// Get and use reCAPTCHA token if site key provided
 				if (instance.options.recaptcha.siteKey) {
@@ -2660,7 +2832,8 @@ class Formsmd {
 						console.error(error);
 						return { ok: false, json: {} };
 					});
-			});
+			})
+			.then(finalizePost);
 	};
 
 	/**
@@ -2821,7 +2994,7 @@ class Formsmd {
 		// Notify extended fields (e.g., AI Follow-up dynamic prompt)
 		onExtendedSlideActive(instance, slide);
 
-		// Analytics tracking: start & question_view events
+		// Analytics tracking: start & question_view events (skip welcome slides without fields and language-switch re-inits)
 		if (instance._analyticsState) {
 			const st = instance._analyticsState;
 			const now = Date.now();
@@ -2832,23 +3005,28 @@ class Formsmd {
 					(firstNamed && firstNamed.getAttribute("name")) ||
 					""
 				: "";
-			if (!st.started && (!fromInit || Boolean(firstField))) {
-				st.started = true;
-				emitAnalyticsEvent(instance, "start", {
-					slideIndex: index,
-					hiddenFields: { ...(instance.state.hiddenFields || {}) },
-				});
-			}
-			if (!slide.classList.contains("fmd-end-slide")) {
-				emitAnalyticsEvent(instance, "question_view", {
-					slideIndex: index,
-					questionName: qName,
-					timeOnPrevMs: fromInit ? 0 : now - st.slideEnteredAt,
-				});
+			const isLangSwitch = Boolean(instance._isLanguageSwitchInit);
+			if (!isLangSwitch) {
+				if (!st.started && (!fromInit || Boolean(firstField))) {
+					st.started = true;
+					emitAnalyticsEvent(instance, "start", {
+						slideIndex: index,
+						hiddenFields: { ...(instance.state.hiddenFields || {}) },
+					});
+				}
+				if (!slide.classList.contains("fmd-end-slide") && qName) {
+					emitAnalyticsEvent(instance, "question_view", {
+						slideIndex: index,
+						questionName: qName,
+						timeOnPrevMs: fromInit ? 0 : now - st.slideEnteredAt,
+					});
+				}
 			}
 			st.slideEnteredAt = now;
 			st.lastSlideIndex = index;
-			st.lastQuestion = qName;
+			if (qName) {
+				st.lastQuestion = qName;
+			}
 		}
 
 		// Handle page progress (if applicable)
@@ -3480,12 +3658,21 @@ class Formsmd {
 					});
 				});
 
-			// Restart buttons
+			// Restart buttons (re-check gating so duplicate-submission guard applies on inline restart too)
 			instance.container.querySelectorAll(".fmd-restart-btn").forEach((btn) => {
-				btn.addEventListener("click", function (e) {
+				btn.addEventListener("click", function () {
 					if (instance.options.isFullPage) {
 						window.location.reload();
 					} else {
+						instance._gateUnlocked = false;
+						instance._analyticsState = null;
+						if (
+							applyFormGating(instance, () => {
+								instance._init(false);
+							})
+						) {
+							return;
+						}
 						instance._init(false);
 					}
 				});
@@ -3780,13 +3967,18 @@ class Formsmd {
 		// 6f. Welcome screen time-to-complete estimates
 		initTimeEstimates(instance);
 
-		// 6g. Recalculate initial variables & wire live recalculation on input/change
+		// 6g. Recalculate initial variables & wire live recalculation on input/change (with cleanup)
 		recalculateVariables(instance);
 		if (!instance._varCalcBound) {
 			instance._varCalcBound = true;
 			const recalc = () => recalculateVariables(instance);
 			instance.container.addEventListener("input", recalc);
 			instance.container.addEventListener("change", recalc);
+			instance.registerCleanup(() => {
+				instance.container.removeEventListener("input", recalc);
+				instance.container.removeEventListener("change", recalc);
+				instance._varCalcBound = false;
+			});
 		}
 
 		// 6h. Automatic drop-off / partial capture
@@ -3797,6 +3989,14 @@ class Formsmd {
 		if (!instance._analyticsAnswerBound) {
 			instance._analyticsAnswerBound = true;
 			const onAnswer = (ev) => {
+				// Skip segmented date sub-inputs (canonical <input type="date"> fires once when valid)
+				if (
+					ev.target &&
+					ev.target.classList &&
+					ev.target.classList.contains("fmd-ui-date-part")
+				) {
+					return;
+				}
 				const field =
 					ev.target &&
 					ev.target.closest &&
@@ -3815,10 +4015,19 @@ class Formsmd {
 				if (!qName) {
 					return;
 				}
+				const val = instance.state.formData[qName];
+				if (
+					val === undefined ||
+					val === null ||
+					val === "" ||
+					(Array.isArray(val) && val.length === 0)
+				) {
+					return;
+				}
 				emitAnalyticsEvent(instance, "question_answer", {
 					slideIndex: instance.state.slideData.currentIndex,
 					questionName: qName,
-					value: instance.state.formData[qName],
+					value: val,
 				});
 			};
 			instance.container.addEventListener("change", onAnswer);
@@ -3861,6 +4070,7 @@ class Formsmd {
 		instance._activeLanguage = code;
 		instance._preserveSlideIndex = instance.state.slideData.currentIndex || 0;
 		instance._preserveFormData = { ...instance.state.formData };
+		instance._isLanguageSwitchInit = true;
 		instance._init(false);
 	};
 
@@ -4386,7 +4596,13 @@ class Formsmd {
 			: instance.container;
 
 		const onDocClick = function (e) {
-			if (!e.target.closest || !e.target.closest(".fmd-ui-dropdown")) {
+			const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+			const insideDropdown =
+				path.some(
+					(n) => n && n.classList && n.classList.contains("fmd-ui-dropdown"),
+				) ||
+				(e.target && e.target.closest && e.target.closest(".fmd-ui-dropdown"));
+			if (!insideDropdown) {
 				instance.closeAllDropdowns();
 			}
 		};
@@ -4736,12 +4952,16 @@ class Formsmd {
 		) {
 			langOptionsNormalized = instance.options.languages.map((entry) => {
 				if (typeof entry === "string") {
-					const code = entry.trim().toLowerCase();
+					const code = entry
+						.trim()
+						.toLowerCase()
+						.replace(/[^a-z0-9_-]/g, "");
 					return { code, label: LANGUAGE_LABELS[code] || code.toUpperCase() };
 				}
 				const code = String(entry.code || "en")
 					.trim()
-					.toLowerCase();
+					.toLowerCase()
+					.replace(/[^a-z0-9_-]/g, "");
 				return {
 					code,
 					label: entry.label || LANGUAGE_LABELS[code] || code.toUpperCase(),
@@ -4758,13 +4978,21 @@ class Formsmd {
 						activeTemplateSrc = matched.template;
 					}
 					if (matched.messages && typeof matched.messages === "object") {
-						activeLangMessages = {
-							...(instance.options.messages || {}),
-							...matched.messages,
-						};
+						activeLangMessages = { ...matched.messages };
+					} else if (
+						instance._initialLanguage &&
+						instance._activeLanguage !== instance._initialLanguage
+					) {
+						activeLangMessages = null;
 					}
 				}
 			}
+		} else if (
+			instance._activeLanguage &&
+			instance._initialLanguage &&
+			instance._activeLanguage !== instance._initialLanguage
+		) {
+			activeLangMessages = null;
 		}
 
 		// Initialize settings
@@ -4774,6 +5002,9 @@ class Formsmd {
 			...instance.state.settings,
 			...parsedTemplateAndSettings.settings,
 		};
+		if (!instance._initialLanguage) {
+			instance._initialLanguage = instance.state.settings.localization || "en";
+		}
 		if (langOptionsNormalized && langOptionsNormalized.length > 1) {
 			instance.state.settings["language-switcher-options"] =
 				langOptionsNormalized;
@@ -4853,17 +5084,29 @@ class Formsmd {
 				faviconLink.href = instance.state.settings.favicon;
 			}
 
-			// Swap out the main CSS stylesheet in case of RTL
+			// Swap out the main CSS stylesheet bidirectionally for RTL <-> LTR
 			const mainStylesheetLink = document.querySelector(
-				'link[href$="formsmd.min.css"]',
+				'link[href$="formsmd.min.css"], link[href$="formsmd.rtl.min.css"]',
 			);
-			if (instance.state.settings.dir === "rtl" && mainStylesheetLink) {
-				mainStylesheetLink.setAttribute(
-					"href",
-					mainStylesheetLink
-						.getAttribute("href")
-						.replace("formsmd.min.css", "formsmd.rtl.min.css"),
-				);
+			if (mainStylesheetLink) {
+				const curHref = mainStylesheetLink.getAttribute("href") || "";
+				if (
+					instance.state.settings.dir === "rtl" &&
+					curHref.endsWith("formsmd.min.css")
+				) {
+					mainStylesheetLink.setAttribute(
+						"href",
+						curHref.replace("formsmd.min.css", "formsmd.rtl.min.css"),
+					);
+				} else if (
+					instance.state.settings.dir !== "rtl" &&
+					curHref.endsWith("formsmd.rtl.min.css")
+				) {
+					mainStylesheetLink.setAttribute(
+						"href",
+						curHref.replace("formsmd.rtl.min.css", "formsmd.min.css"),
+					);
+				}
 			}
 		}
 
@@ -4951,8 +5194,16 @@ class Formsmd {
 			nunjucks.renderString(madeInLoaderTemplate, {
 				settings: instance.state.settings,
 				translations: {
-					loading: getTranslation(localization, "loading"),
-					madeInLoader: getTranslation(localization, "made-in-loader"),
+					loading: getTranslation(
+						localization,
+						"loading",
+						instance._activeMessages,
+					),
+					madeInLoader: getTranslation(
+						localization,
+						"made-in-loader",
+						instance._activeMessages,
+					),
 				},
 			});
 
@@ -5062,6 +5313,9 @@ class Formsmd {
 			// Set form data to state
 			instance.setFormDataToState();
 
+			// Apply hidden fields safely via innerText (never injected into Markdown/HTML)
+			applyHiddenFieldsToState(instance);
+
 			// Set form data from URL parameters BEFORE local storage
 			if (!instance.options.prioritizeURLFormData) {
 				try {
@@ -5089,14 +5343,21 @@ class Formsmd {
 				}
 			}
 
-			// Restore answers preserved across a live language switch
+			// Restore answers preserved across a live language switch (without unsafe attribute selector interpolation)
 			if (instance._preserveFormData) {
 				const preserved = instance._preserveFormData;
 				instance._preserveFormData = null;
+				const namedInputsByKey = new Map();
+				instance.container.querySelectorAll("[name]").forEach((el) => {
+					const n = el.getAttribute("name");
+					if (n && !namedInputsByKey.has(n)) {
+						namedInputsByKey.set(n, el);
+					}
+				});
 				for (const [k, v] of Object.entries(preserved)) {
 					if (v !== undefined && v !== null && v !== "") {
 						instance.state.formData[k] = v;
-						const input = instance.container.querySelector(`[name="${k}"]`);
+						const input = namedInputsByKey.get(k);
 						if (input) {
 							if (input.type === "radio" || input.type === "checkbox") {
 								instance.setRadioCheckboxValue(
@@ -5133,6 +5394,7 @@ class Formsmd {
 				const firstSlide = allSlides[targetIdx] || allSlides[0];
 				firstSlide.classList.add("fmd-slide-active");
 				instance.hasNewActiveSlide(firstSlide, targetIdx, true);
+				instance._isLanguageSwitchInit = false;
 			} else {
 				instance.container
 					.querySelector(".fmd-single")

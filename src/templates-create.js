@@ -310,7 +310,12 @@ function createBodyTemplate(settings, windowAndSanitize, messageOverrides) {
 	) {
 		const codes = settings["language-switcher"]
 			.split(",")
-			.map((c) => c.trim().toLowerCase())
+			.map((c) =>
+				c
+					.trim()
+					.toLowerCase()
+					.replace(/[^a-z0-9_-]/g, ""),
+			)
 			.filter(Boolean);
 		if (codes.length > 1) {
 			settings["language-switcher-options"] = codes.map((code) => ({
@@ -413,6 +418,7 @@ function createContentTemplate(
 			},
 			settings.localization,
 			settings["slide-delimiter"],
+			messageOverrides,
 		);
 	} else {
 		template = [

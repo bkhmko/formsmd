@@ -553,11 +553,21 @@ exports.safeEvalExpression = safeEvalExpression;
 let cachedDOMPurifyWin = null;
 let cachedDOMPurify = null;
 
+// Trusted iframe embed origins allowed through DOMPurify (scheduling & slide video)
+const ALLOWED_IFRAME_PREFIXES = [
+	"https://calendly.com/",
+	"https://cal.com/",
+	"https://app.cal.com/",
+	"https://www.youtube.com/embed/",
+	"https://player.vimeo.com/video/",
+];
+
 /**
  * Sanitize HTML using a shared DOMPurify instance.
  * Sets SANITIZE_DOM: false so legitimate form field `name` attributes like
  * `role`, `name`, `title`, `action`, `method`, `id`, `submit` are preserved
  * while XSS payloads (<script>, onerror, javascript: URLs) are stripped.
+ * Allows <iframe> only for trusted scheduling/video embed origins.
  *
  * @param {string} html
  * @param {Function} createDOMPurifyFn
@@ -570,8 +580,32 @@ function sanitizeHtml(html, createDOMPurifyFn) {
 	if (!cachedDOMPurify || cachedDOMPurifyWin !== window) {
 		cachedDOMPurify = createDOMPurifyFn(window);
 		cachedDOMPurifyWin = window;
+		if (typeof cachedDOMPurify.addHook === "function") {
+			cachedDOMPurify.addHook("uponSanitizeElement", (node, data) => {
+				if (data.tagName === "iframe") {
+					const src =
+						node && typeof node.getAttribute === "function"
+							? String(node.getAttribute("src") || "").trim()
+							: "";
+					const allowed = ALLOWED_IFRAME_PREFIXES.some((prefix) =>
+						src.toLowerCase().startsWith(prefix),
+					);
+					if (!allowed) {
+						if (node.parentNode) {
+							node.parentNode.removeChild(node);
+						}
+					} else if (typeof node.removeAttribute === "function") {
+						node.removeAttribute("srcdoc");
+					}
+				}
+			});
+		}
 	}
-	return cachedDOMPurify.sanitize(html, { SANITIZE_DOM: false });
+	return cachedDOMPurify.sanitize(html, {
+		SANITIZE_DOM: false,
+		ADD_TAGS: ["iframe"],
+		ADD_ATTR: ["allow", "allowfullscreen", "loading", "frameborder"],
+	});
 }
 
 exports.sanitizeHtml = sanitizeHtml;

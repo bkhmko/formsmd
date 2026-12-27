@@ -17,32 +17,72 @@ let savedBodyOverflow = null;
 let widgetDocKeydownAttached = false;
 
 const FOCUSABLE_SELECTOR =
-	'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+	'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
 
-function getFocusableIn(container) {
+function getDeepActiveElement() {
+	let el = typeof document !== "undefined" ? document.activeElement : null;
+	while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+		el = el.shadowRoot.activeElement;
+	}
+	return el;
+}
+
+function isNodeInsideWidget(node, dialog, mount) {
+	if (!node) {
+		return false;
+	}
+	if (dialog.contains(node)) {
+		return true;
+	}
+	if (mount && mount.shadowRoot && mount.shadowRoot.contains(node)) {
+		return true;
+	}
+	return false;
+}
+
+function getFocusableIn(dialog, mount) {
 	const results = [];
-	const collect = (root) => {
+	const collectRoot = (root) => {
 		if (!root || !root.querySelectorAll) {
 			return;
 		}
-		root.querySelectorAll("*").forEach((el) => {
-			if (el.matches && el.matches(FOCUSABLE_SELECTOR)) {
-				const inHidden =
-					el.closest(".fmd-d-none") ||
-					el.closest(".fmd-slide:not(.fmd-slide-active)");
-				const visible =
-					el.offsetParent !== null || getComputedStyle(el).position === "fixed";
-				if (visible && !inHidden) {
-					results.push(el);
-				}
+		root.querySelectorAll(FOCUSABLE_SELECTOR).forEach((el) => {
+			if (
+				el.closest(".fmd-d-none") ||
+				el.closest(".fmd-slide:not(.fmd-slide-active)")
+			) {
+				return;
 			}
-			if (el.shadowRoot) {
-				collect(el.shadowRoot);
+			const visible =
+				el.tagName === "IFRAME" ||
+				el.offsetParent !== null ||
+				getComputedStyle(el).position === "fixed";
+			if (visible) {
+				results.push(el);
 			}
 		});
 	};
-	collect(container);
+	collectRoot(dialog);
+	if (mount && mount.shadowRoot) {
+		collectRoot(mount.shadowRoot);
+	}
 	return results;
+}
+
+function escapeHtmlAttr(val) {
+	return String(val || "")
+		.replace(/&/g, "&amp;")
+		.replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;");
+}
+
+function safeJsonForInlineScript(val) {
+	return JSON.stringify(val)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
 }
 
 function syncBodyScrollLock() {
@@ -76,10 +116,16 @@ function handleWidgetDocKeydown(e) {
 		if (e.defaultPrevented) {
 			return;
 		}
-		// Close inner open dropdowns/phone pickers first instead of killing the widget
-		const openInner = top.dialog.querySelector(
-			".fmd-ui-dropdown.fmd-is-open, .fmd-ui-phone-country.fmd-is-open",
-		);
+		// Close inner open dropdowns/phone pickers first (including inside Shadow DOM)
+		const queryRoot =
+			top.mount && top.mount.shadowRoot ? top.mount.shadowRoot : top.dialog;
+		const openInner =
+			queryRoot.querySelector(
+				".fmd-ui-dropdown.fmd-is-open, .fmd-ui-phone-country.fmd-is-open",
+			) ||
+			top.dialog.querySelector(
+				".fmd-ui-dropdown.fmd-is-open, .fmd-ui-phone-country.fmd-is-open",
+			);
 		if (openInner) {
 			openInner.classList.remove("fmd-is-open");
 			const trig = openInner.querySelector("button[aria-expanded]");
@@ -95,9 +141,9 @@ function handleWidgetDocKeydown(e) {
 		return;
 	}
 
-	// Focus trap for modal widgets (popup, slider, sidetab)
+	// Focus trap for modal widgets (popup, slider, sidetab) — Shadow DOM aware
 	if (e.key === "Tab" && top.isModal) {
-		const focusables = getFocusableIn(top.dialog);
+		const focusables = getFocusableIn(top.dialog, top.mount);
 		if (focusables.length === 0) {
 			e.preventDefault();
 			top.dialog.focus();
@@ -105,13 +151,14 @@ function handleWidgetDocKeydown(e) {
 		}
 		const first = focusables[0];
 		const last = focusables[focusables.length - 1];
-		if (!top.dialog.contains(document.activeElement)) {
+		const active = getDeepActiveElement();
+		if (!isNodeInsideWidget(active, top.dialog, top.mount)) {
 			e.preventDefault();
 			first.focus();
-		} else if (e.shiftKey && document.activeElement === first) {
+		} else if (e.shiftKey && active === first) {
 			e.preventDefault();
 			last.focus();
-		} else if (!e.shiftKey && document.activeElement === last) {
+		} else if (!e.shiftKey && active === last) {
 			e.preventDefault();
 			first.focus();
 		}
@@ -230,34 +277,54 @@ function createWidget(FormsmdClass, mode, template, options) {
 	let isOpen = false;
 	let destroyTimer = null;
 	let autoCloseTimer = null;
+	let autoCloseInterval = null;
+	let autoCloseNoticeEl = null;
 	let previousFocusEl = null;
 	let iframeMsgHandler = null;
+	const widgetInstanceNum = ++widgetSeq;
+	const widgetId = opts.id || `fmd_widget_${mode}_${widgetInstanceNum}`;
 	const triggerCleanups = [];
 
 	const defaultPadX = isPopover ? 24 : 48;
 	const defaultPadY = isPopover ? 20 : 32;
 
-	const scheduleAutoClose = (hostEl) => {
+	const clearAutoClose = () => {
+		if (autoCloseTimer) {
+			clearTimeout(autoCloseTimer);
+			autoCloseTimer = null;
+		}
+		if (autoCloseInterval) {
+			clearInterval(autoCloseInterval);
+			autoCloseInterval = null;
+		}
+		if (autoCloseNoticeEl && autoCloseNoticeEl.parentNode) {
+			autoCloseNoticeEl.parentNode.removeChild(autoCloseNoticeEl);
+			autoCloseNoticeEl = null;
+		}
+	};
+
+	const scheduleAutoClose = () => {
 		if (!autoCloseMs) {
 			return;
 		}
-		if (autoCloseTimer) {
-			clearTimeout(autoCloseTimer);
-		}
-		const secs = Math.max(1, Math.ceil(autoCloseMs / 1000));
-		const endSlide =
-			hostEl &&
-			hostEl.querySelector &&
-			hostEl.querySelector(".fmd-end-slide.fmd-slide-active, .fmd-end-slide");
-		if (endSlide && !endSlide.querySelector(".fmd-widget-autoclose-notice")) {
-			const notice = document.createElement("p");
-			notice.className = "fmd-widget-autoclose-notice";
-			notice.textContent = `Closing in ${secs}s…`;
-			const grid = endSlide.querySelector(".fmd-grid") || endSlide;
-			grid.appendChild(notice);
-		}
+		clearAutoClose();
+		let remainingSecs = Math.max(1, Math.ceil(autoCloseMs / 1000));
+		const notice = document.createElement("div");
+		notice.className = "fmd-widget-autoclose-notice";
+		notice.setAttribute("aria-live", "polite");
+		notice.textContent = `Closing in ${remainingSecs}s…`;
+		dialog.appendChild(notice);
+		autoCloseNoticeEl = notice;
+
+		autoCloseInterval = setInterval(() => {
+			remainingSecs -= 1;
+			if (remainingSecs > 0 && autoCloseNoticeEl) {
+				autoCloseNoticeEl.textContent = `Closing in ${remainingSecs}s…`;
+			}
+		}, 1000);
+
 		autoCloseTimer = setTimeout(() => {
-			autoCloseTimer = null;
+			clearAutoClose();
 			close();
 		}, autoCloseMs);
 	};
@@ -288,7 +355,6 @@ function createWidget(FormsmdClass, mode, template, options) {
 		// Scope every widget instance with a unique `#! id = ...` so its input IDs
 		// and <label for="..."> associations never collide with other forms/widgets
 		// mounted on the same page.
-		const widgetId = opts.id || `fmd_widget_${mode}_${++widgetSeq}`;
 		let scopedTemplate = String(template || "");
 		if (!opts.preserveId) {
 			scopedTemplate = `#! id = ${widgetId}\n${scopedTemplate.replace(/^\s*#!\s*id\s*=.*$/gim, "")}`;
@@ -312,25 +378,32 @@ function createWidget(FormsmdClass, mode, template, options) {
 			iframe.className = "fmd-widget-iframe";
 			iframe.title = opts.ariaLabel || buttonText || "Form";
 			iframe.setAttribute("frameborder", "0");
-			const safeTplJson = JSON.stringify(scopedTemplate).replace(
-				/<\/script>/gi,
-				"<\\/script>",
-			);
-			const safeOptsJson = JSON.stringify({
+			const safeTplJson = safeJsonForInlineScript(scopedTemplate);
+			const safeOptsJson = safeJsonForInlineScript({
 				...formOptions,
 				isFullPage: true,
-			}).replace(/<\/script>/gi, "<\\/script>");
-			const safeWidgetIdJson = JSON.stringify(widgetId);
-			iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${cssLink ? `<link rel="stylesheet" href="${cssLink}">` : ""}<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;}</style></head><body><div class="fmd-root"><div class="fmd-body"></div></div>${jsScript ? `<script src="${jsScript}"><\/script>` : ""}<script>window.addEventListener("DOMContentLoaded",function(){if(typeof Formsmd==="undefined"){return;}var inst=new Formsmd(${safeTplJson},document,${safeOptsJson});inst.onCompletion=function(json){window.parent.postMessage({type:"fmd:widget-complete",widgetId:${safeWidgetIdJson},json:json||{}},"*");};inst.init();});<\/script></body></html>`;
+			});
+			const safeWidgetIdJson = safeJsonForInlineScript(widgetId);
+			const safeCssHref = escapeHtmlAttr(cssLink);
+			const safeJsSrc = escapeHtmlAttr(jsScript);
+			iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${safeCssHref ? `<link rel="stylesheet" href="${safeCssHref}">` : ""}<style>html,body{margin:0;padding:0;height:100%;overflow:auto;}.fmd-root{min-height:100%;}</style></head><body><div class="fmd-root"><div class="fmd-body"></div></div>${safeJsSrc ? `<script src="${safeJsSrc}"><\/script>` : ""}<script>window.addEventListener("DOMContentLoaded",function(){if(typeof Formsmd==="undefined"){return;}var inst=new Formsmd(${safeTplJson},document,${safeOptsJson});inst.onCompletion=function(json){window.parent.postMessage({type:"fmd:widget-complete",widgetId:${safeWidgetIdJson},json:json||{}},"*");};document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!e.defaultPrevented){window.parent.postMessage({type:"fmd:widget-escape",widgetId:${safeWidgetIdJson}},"*");}});inst.init();});<\/script></body></html>`;
 			mount.innerHTML = "";
 			mount.appendChild(iframe);
 			iframeMsgHandler = (ev) => {
-				const d = ev && ev.data;
-				if (d && d.type === "fmd:widget-complete" && d.widgetId === widgetId) {
+				if (!ev || ev.source !== iframe.contentWindow) {
+					return;
+				}
+				const d = ev.data;
+				if (!d || d.widgetId !== widgetId) {
+					return;
+				}
+				if (d.type === "fmd:widget-complete") {
 					if (typeof opts.onCompletion === "function") {
 						opts.onCompletion(d.json);
 					}
-					scheduleAutoClose(null);
+					scheduleAutoClose();
+				} else if (d.type === "fmd:widget-escape") {
+					close();
 				}
 			};
 			window.addEventListener("message", iframeMsgHandler);
@@ -353,7 +426,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 				});
 			const baseStyle = document.createElement("style");
 			baseStyle.textContent =
-				":host{display:block;width:100%;height:100%;}.fmd-shadow-host{width:100%;height:100%;}";
+				":host{all:initial;display:block;width:100%;height:100%;box-sizing:border-box;}.fmd-shadow-host{width:100%;height:100%;box-sizing:border-box;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;}";
 			shadow.appendChild(baseStyle);
 			const shadowHost = document.createElement("div");
 			shadowHost.className = "fmd-shadow-host";
@@ -372,7 +445,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 			if (userOnCompletion) {
 				userOnCompletion(json);
 			}
-			scheduleAutoClose(targetMount);
+			scheduleAutoClose();
 		};
 		formsmdInstance.init();
 	};
@@ -380,6 +453,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 	const stackEntry = {
 		root,
 		dialog,
+		mount,
 		isModal,
 		close: () => close(),
 	};
@@ -393,6 +467,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 	};
 
 	const open = () => {
+		clearTriggers();
 		if (destroyTimer) {
 			clearTimeout(destroyTimer);
 			destroyTimer = null;
@@ -418,12 +493,13 @@ function createWidget(FormsmdClass, mode, template, options) {
 		openWidgetStack.push(stackEntry);
 		syncBodyScrollLock();
 
-		// Move keyboard focus into the opened dialog
+		// Move keyboard focus into the opened dialog (Shadow DOM & iframe aware)
 		setTimeout(() => {
 			if (!isOpen || !dialog.isConnected) {
 				return;
 			}
-			const activeSlide = dialog.querySelector(
+			const contentRoot = mount.shadowRoot || dialog;
+			const activeSlide = contentRoot.querySelector(
 				".fmd-slide-active, .fmd-gate-screen",
 			);
 			const focusTarget =
@@ -431,6 +507,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 					activeSlide.querySelector(
 						'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
 					)) ||
+				contentRoot.querySelector("iframe") ||
 				dialog;
 			if (focusTarget && typeof focusTarget.focus === "function") {
 				try {
@@ -447,10 +524,7 @@ function createWidget(FormsmdClass, mode, template, options) {
 	};
 
 	const close = () => {
-		if (autoCloseTimer) {
-			clearTimeout(autoCloseTimer);
-			autoCloseTimer = null;
-		}
+		clearAutoClose();
 		if (!isOpen) {
 			return;
 		}
@@ -518,13 +592,10 @@ function createWidget(FormsmdClass, mode, template, options) {
 
 	const destroy = () => {
 		clearTriggers();
+		clearAutoClose();
 		if (destroyTimer) {
 			clearTimeout(destroyTimer);
 			destroyTimer = null;
-		}
-		if (autoCloseTimer) {
-			clearTimeout(autoCloseTimer);
-			autoCloseTimer = null;
 		}
 		if (iframeMsgHandler) {
 			window.removeEventListener("message", iframeMsgHandler);
@@ -540,11 +611,11 @@ function createWidget(FormsmdClass, mode, template, options) {
 	};
 
 	// Auto-open triggers (time delay, scroll %, exit intent) with optional oncePerSession guard
-	if (hasAutoTrigger) {
+	if (hasAutoTrigger && !autoOpen) {
 		const onceKey =
 			opts.onceKey ||
 			(opts.oncePerSession
-				? `fmd:widget-triggered:${opts.id || mode}:${window.location.pathname}`
+				? `fmd:widget-triggered:${widgetId}:${window.location.pathname}`
 				: "");
 		let alreadyTriggered = false;
 		if (onceKey) {
@@ -557,6 +628,10 @@ function createWidget(FormsmdClass, mode, template, options) {
 
 		const fireTrigger = () => {
 			if (alreadyTriggered || isOpen) {
+				return;
+			}
+			// Avoid stacking a triggered modal over another already-open modal
+			if (isModal && openWidgetStack.some((w) => w.isModal)) {
 				return;
 			}
 			alreadyTriggered = true;

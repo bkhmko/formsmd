@@ -1,34 +1,14 @@
-/**
- * Given a template, parse the slide and return a ready-to-use HTML string
- * (with Markdown content inside).
- *
- * Differences between first slide and start slides:
- *
- * - The first slide is the very first slide to render on the template.
- * - Start slides simply use a slightly altered template.
- * - The first slide cannot have a jump condition.
- * - A start slide may or may not be the first slide.
- *
- * @param {string} template
- * @param {boolean} isForm
- * @param {boolean} isFirstSlide
- * @param {{showRestartBtn: boolean, submitBtnText: string}} btnSettings
- * @param {string} localization
- * @returns {{template: string, slideType:"start"|"body"|"end"}} template with
- * parsed slides, type of the slide
- */
 export function parseSlide(
-	template: string,
-	isForm: boolean,
-	isFirstSlide: boolean,
-	btnSettings: {
-		showRestartBtn: boolean;
-		submitBtnText: string;
-	},
-	localization: string,
+	template: any,
+	isForm: any,
+	isFirstSlide: any,
+	btnSettings: any,
+	localization: any,
+	messageOverrides: any,
 ): {
 	template: string;
-	slideType: "start" | "body" | "end";
+	slideType: string;
+	hasCondition: boolean;
 };
 /**
  * Given a template string, parse the slides. Slides are created wherever the
@@ -50,4 +30,5 @@ export function parseSlides(
 	},
 	localization: string,
 	slideDelimiter: string,
+	messageOverrides: any,
 ): string;

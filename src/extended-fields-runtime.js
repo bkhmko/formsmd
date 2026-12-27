@@ -1198,12 +1198,14 @@ function initPaymentFields(instance, saved) {
 				}
 			};
 
-			// Mount live Stripe Elements when stripeKey is configured
+			// Mount live Stripe Elements when stripeKey is configured (fail closed — never fall back to test mode)
+			let stripeReady = false;
 			if (stripeKey && stripeMount) {
 				stripeMount.classList.remove("fmd-d-none");
 				if (confirmBtn && !card.getAttribute("data-fmd-checkout-url")) {
 					const amt = card.getAttribute("data-fmd-amount") || "0.00";
 					confirmBtn.textContent = `Pay ${sym}${amt}`;
+					confirmBtn.disabled = true;
 				}
 				loadExternalScriptOnce("fmd-stripe-js", "https://js.stripe.com/v3/")
 					.then(() => {
@@ -1220,10 +1222,21 @@ function initPaymentFields(instance, saved) {
 							stripeCardEl.on("change", (ev) => {
 								showError(ev.error ? ev.error.message : "");
 							});
+							stripeReady = true;
+							if (
+								confirmBtn &&
+								!card.classList.contains("fmd-payment-completed")
+							) {
+								confirmBtn.disabled = false;
+							}
+						} else {
+							showError("Stripe.js failed to initialize.");
 						}
 					})
 					.catch(() => {
-						showError("Could not load Stripe.js. Please try again.");
+						showError(
+							"Could not load Stripe.js. Please disable blockers or try again.",
+						);
 					});
 			}
 
@@ -1263,8 +1276,18 @@ function initPaymentFields(instance, saved) {
 						return;
 					}
 
-					// Live Stripe PaymentIntent confirmation
-					if (stripeClient && stripeCardEl && intentUrl) {
+					// When stripeKey is configured, always fail closed (never fall through to test mode)
+					if (stripeKey) {
+						if (!intentUrl) {
+							showError(
+								"Payment endpoint not configured (missing intentUrl or payment.onConfirm).",
+							);
+							return;
+						}
+						if (!stripeReady || !stripeClient || !stripeCardEl) {
+							showError("Payment form is still loading. Please wait a moment.");
+							return;
+						}
 						confirmBtn.disabled = true;
 						try {
 							const intentRes = await fetch(intentUrl, {
@@ -1277,7 +1300,6 @@ function initPaymentFields(instance, saved) {
 									amount: Number(liveAmount),
 									currency,
 									field: name,
-									formData: instance.state.formData,
 								}),
 							});
 							if (!intentRes.ok) {
@@ -1309,7 +1331,7 @@ function initPaymentFields(instance, saved) {
 						return;
 					}
 
-					// Default test-mode / external checkout confirmation
+					// Default test-mode / external checkout confirmation (only when no stripeKey is set)
 					const ref = `PAY-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 					markPaid(ref, true);
 				});
@@ -1336,11 +1358,44 @@ function initSchedulingFields(instance, saved) {
 			const name = field.getAttribute("data-fmd-name");
 			const hidden = field.querySelector(".fmd-form-scheduling-input");
 
-			// Embed mode (Calendly / Cal.com / external iframe with postMessage auto-detection)
+			// Embed mode (Calendly / Cal.com / external iframe with verified postMessage auto-detection)
 			const embedConfirm = field.querySelector(".fmd-schedule-embed-confirm");
 			if (embedConfirm) {
 				const iframe = field.querySelector(".fmd-schedule-iframe");
-				const url = iframe ? iframe.getAttribute("src") : "";
+				const fallbackLink = field.querySelector(
+					".fmd-schedule-embed-footer a[href]",
+				);
+				let url =
+					(iframe && iframe.getAttribute("src")) ||
+					(fallbackLink && fallbackLink.getAttribute("href")) ||
+					"";
+
+				// Calendly requires embed_domain & embed_type params to emit postMessage events
+				if (iframe && /^https:\/\/calendly\.com\//i.test(url)) {
+					try {
+						const parsedUrl = new URL(url);
+						if (!parsedUrl.searchParams.has("embed_domain")) {
+							parsedUrl.searchParams.set(
+								"embed_domain",
+								window.location.hostname || "localhost",
+							);
+						}
+						if (!parsedUrl.searchParams.has("embed_type")) {
+							parsedUrl.searchParams.set("embed_type", "Inline");
+						}
+						url = parsedUrl.toString();
+						iframe.setAttribute("src", url);
+					} catch {
+						// Keep original URL
+					}
+				}
+
+				const TRUSTED_BOOKING_ORIGINS = new Set([
+					"https://calendly.com",
+					"https://cal.com",
+					"https://app.cal.com",
+				]);
+
 				embedConfirm.addEventListener("change", () => {
 					const val = embedConfirm.checked ? `Booked via ${url}` : "";
 					if (hidden) {
@@ -1349,9 +1404,18 @@ function initSchedulingFields(instance, saved) {
 					commitValue(instance, name, val, "scheduling", field);
 				});
 
-				// Auto-detect Calendly & Cal.com iframe booking postMessage events
+				// Auto-detect Calendly & Cal.com iframe booking postMessage events (origin + source checked)
 				const onBookingMsg = (ev) => {
-					const data = ev && ev.data;
+					if (!ev || !iframe || !iframe.contentWindow) {
+						return;
+					}
+					if (ev.source !== iframe.contentWindow) {
+						return;
+					}
+					if (ev.origin && !TRUSTED_BOOKING_ORIGINS.has(ev.origin)) {
+						return;
+					}
+					const data = ev.data;
 					if (!data || typeof data !== "object") {
 						return;
 					}
@@ -1404,6 +1468,9 @@ function initSchedulingFields(instance, saved) {
 				picker.getAttribute("data-fmd-slots-url") || schedOpts.slotsUrl || "";
 			const bookUrl =
 				picker.getAttribute("data-fmd-book-url") || schedOpts.bookUrl || "";
+			const hasLiveBooking = Boolean(
+				bookUrl || typeof schedOpts.bookSlot === "function",
+			);
 			const durationMin =
 				Number(picker.getAttribute("data-fmd-duration")) || 30;
 
@@ -1448,55 +1515,31 @@ function initSchedulingFields(instance, saved) {
 			let dateItems = buildDefaultDateItems();
 			let chosenDate = dateItems[0] ? dateItems[0].iso : "";
 			let chosenTime = "";
+			let bookingSeq = 0;
 
-			const updateSelection = async (save) => {
-				if (!chosenDate || !chosenTime) {
-					return;
-				}
-				let val = `${chosenDate} · ${chosenTime} (${tz})`;
-				if (save && (bookUrl || typeof schedOpts.bookSlot === "function")) {
-					try {
-						let bookingRes = null;
-						if (typeof schedOpts.bookSlot === "function") {
-							bookingRes = await schedOpts.bookSlot({
-								date: chosenDate,
-								time: chosenTime,
-								timezone: tz,
-								duration: durationMin,
-								fieldName: name,
-							});
-						} else if (bookUrl) {
-							const resp = await fetch(bookUrl, {
-								method: "POST",
-								headers: {
-									"Content-Type": "application/json",
-									...(instance.options.postHeaders || {}),
-								},
-								body: JSON.stringify({
-									date: chosenDate,
-									time: chosenTime,
-									timezone: tz,
-									duration: durationMin,
-									field: name,
-								}),
-							});
-							if (resp.ok) {
-								bookingRes = await resp.json().catch(() => null);
-							}
-						}
-						if (bookingRes && bookingRes.bookingId) {
-							val = `${val} · Ref ${bookingRes.bookingId}`;
-						}
-					} catch {
-						// Keep selected slot even if booking webhook fails
-					}
-				}
+			// Explicit confirm button for live booking endpoints so clicking slots doesn't create duplicate bookings
+			let confirmBookBtn = null;
+			if (hasLiveBooking) {
+				confirmBookBtn = document.createElement("button");
+				confirmBookBtn.type = "button";
+				confirmBookBtn.className =
+					"fmd-btn fmd-btn-accent fmd-schedule-confirm-btn fmd-d-none";
+				confirmBookBtn.textContent = "Confirm booking";
+				picker.appendChild(confirmBookBtn);
+			}
+
+			const setCommittedSlot = (val, save) => {
 				if (hidden) {
 					hidden.value = val;
 				}
 				if (selectedEl) {
-					selectedEl.textContent = `✓ Selected: ${val}`;
-					selectedEl.classList.remove("fmd-d-none");
+					if (val) {
+						selectedEl.textContent = `✓ Selected: ${val}`;
+						selectedEl.classList.remove("fmd-d-none");
+					} else {
+						selectedEl.textContent = "";
+						selectedEl.classList.add("fmd-d-none");
+					}
 				}
 				if (save) {
 					commitValue(instance, name, val, "scheduling", field);
@@ -1506,13 +1549,118 @@ function initSchedulingFields(instance, saved) {
 				}
 			};
 
+			const executeLiveBooking = async () => {
+				if (!chosenDate || !chosenTime || !hasLiveBooking) {
+					return;
+				}
+				const reqId = ++bookingSeq;
+				if (confirmBookBtn) {
+					confirmBookBtn.disabled = true;
+					confirmBookBtn.textContent = "Booking…";
+				}
+				try {
+					let bookingRes = null;
+					if (typeof schedOpts.bookSlot === "function") {
+						bookingRes = await schedOpts.bookSlot({
+							date: chosenDate,
+							time: chosenTime,
+							timezone: tz,
+							duration: durationMin,
+							fieldName: name,
+						});
+					} else if (bookUrl) {
+						const resp = await fetch(bookUrl, {
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								...(instance.options.postHeaders || {}),
+							},
+							body: JSON.stringify({
+								date: chosenDate,
+								time: chosenTime,
+								timezone: tz,
+								duration: durationMin,
+								field: name,
+							}),
+						});
+						if (!resp.ok) {
+							throw new Error(`Booking failed (${resp.status})`);
+						}
+						bookingRes = await resp.json().catch(() => ({}));
+					}
+					if (reqId !== bookingSeq) {
+						return;
+					}
+					if (bookingRes && bookingRes.error) {
+						throw new Error(String(bookingRes.error));
+					}
+					let val = `${chosenDate} · ${chosenTime} (${tz})`;
+					if (bookingRes && bookingRes.bookingId) {
+						val = `${val} · Ref ${bookingRes.bookingId}`;
+					}
+					setCommittedSlot(val, true);
+					if (confirmBookBtn) {
+						confirmBookBtn.textContent = "Booked ✓";
+						confirmBookBtn.disabled = true;
+					}
+				} catch (err) {
+					if (reqId !== bookingSeq) {
+						return;
+					}
+					if (confirmBookBtn) {
+						confirmBookBtn.disabled = false;
+						confirmBookBtn.textContent = "Confirm booking";
+					}
+					instance.addFieldError(
+						field,
+						`${instance.getIdPrefix()}id_${name}-error`,
+						(err && err.message) ||
+							"Could not book that slot. Please try another.",
+					);
+				}
+			};
+
+			if (confirmBookBtn) {
+				confirmBookBtn.addEventListener("click", executeLiveBooking);
+			}
+
+			const updateSelection = (save) => {
+				if (!chosenDate || !chosenTime) {
+					if (confirmBookBtn) {
+						confirmBookBtn.classList.add("fmd-d-none");
+					}
+					return;
+				}
+				const val = `${chosenDate} · ${chosenTime} (${tz})`;
+				if (hasLiveBooking && save) {
+					// Stage selection and require explicit confirmation so browsing slots never double-books
+					instance.removeFieldErrors(field);
+					if (selectedEl) {
+						selectedEl.textContent = `Selected: ${val} (click Confirm booking to reserve)`;
+						selectedEl.classList.remove("fmd-d-none");
+					}
+					if (confirmBookBtn) {
+						confirmBookBtn.disabled = false;
+						confirmBookBtn.textContent = "Confirm booking";
+						confirmBookBtn.classList.remove("fmd-d-none");
+					}
+					return;
+				}
+				setCommittedSlot(val, save);
+			};
+
 			const renderTimes = () => {
 				timesEl.innerHTML = "";
 				const currentDay = dateItems.find((d) => d.iso === chosenDate);
 				const daySlots =
-					currentDay && Array.isArray(currentDay.slots)
-						? currentDay.slots
-						: defaultSlots;
+					currentDay && Array.isArray(currentDay.slots) ? currentDay.slots : [];
+				if (daySlots.length === 0) {
+					const empty = document.createElement("div");
+					empty.className = "fmd-schedule-empty";
+					empty.textContent = "No available time slots for this date.";
+					timesEl.appendChild(empty);
+					return;
+				}
 				daySlots.forEach((slot) => {
 					const btn = document.createElement("button");
 					btn.type = "button";
@@ -1534,6 +1682,13 @@ function initSchedulingFields(instance, saved) {
 
 			const renderDates = () => {
 				datesEl.innerHTML = "";
+				if (dateItems.length === 0) {
+					const empty = document.createElement("div");
+					empty.className = "fmd-schedule-empty";
+					empty.textContent = "No available dates right now.";
+					datesEl.appendChild(empty);
+					return;
+				}
 				dateItems.forEach((item, idx) => {
 					const btn = document.createElement("button");
 					btn.type = "button";
@@ -1548,6 +1703,15 @@ function initSchedulingFields(instance, saved) {
 						datesEl
 							.querySelectorAll(".fmd-schedule-date-btn")
 							.forEach((b) => b.classList.toggle("fmd-is-selected", b === btn));
+						// Clear time selection if the new date doesn't offer that slot
+						const allowed = Array.isArray(item.slots) ? item.slots : [];
+						if (chosenTime && !allowed.includes(chosenTime)) {
+							chosenTime = "";
+							setCommittedSlot("", true);
+							if (confirmBookBtn) {
+								confirmBookBtn.classList.add("fmd-d-none");
+							}
+						}
 						renderTimes();
 						if (chosenTime) {
 							updateSelection(true);
@@ -1591,25 +1755,28 @@ function initSchedulingFields(instance, saved) {
 								payload = await resp.json();
 							}
 						}
-						if (
-							payload &&
-							Array.isArray(payload.dates) &&
-							payload.dates.length
-						) {
+						if (payload && Array.isArray(payload.dates)) {
 							dateItems = payload.dates.map((d) => ({
 								iso: String(d.iso || d.date || ""),
 								label: String(d.label || d.iso || d.date || ""),
-								slots: Array.isArray(d.slots) ? d.slots : defaultSlots,
+								slots: Array.isArray(d.slots) ? d.slots : [],
 							}));
-							if (!dateItems.some((d) => d.iso === chosenDate)) {
+							if (dateItems.length === 0) {
+								chosenDate = "";
+								chosenTime = "";
+							} else if (!dateItems.some((d) => d.iso === chosenDate)) {
 								chosenDate = dateItems[0].iso;
+								const firstSlots = dateItems[0].slots || [];
+								if (chosenTime && !firstSlots.includes(chosenTime)) {
+									chosenTime = "";
+								}
 							}
 							renderDates();
 							renderTimes();
 						}
 					})
 					.catch(() => {
-						// Keep fallback slots silently
+						// Keep fallback slots on network failure
 					});
 			}
 		});
@@ -1778,10 +1945,49 @@ function initGoogleDriveFields(instance, saved) {
 				}
 			};
 
+			const isValidGoogleDriveUrl = (raw) => {
+				if (!raw) {
+					return true;
+				}
+				try {
+					const parsed = new URL(raw);
+					if (parsed.protocol !== "https:") {
+						return false;
+					}
+					const host = parsed.hostname.toLowerCase();
+					return host === "drive.google.com" || host === "docs.google.com";
+				} catch {
+					return false;
+				}
+			};
+
+			// Preload Google Picker scripts when credentials exist so clicking runs synchronously inside the user gesture
+			if (clientId && apiKey) {
+				Promise.all([
+					loadExternalScriptOnce(
+						"fmd-gapi-js",
+						"https://apis.google.com/js/api.js",
+					),
+					loadExternalScriptOnce(
+						"fmd-gsi-js",
+						"https://accounts.google.com/gsi/client",
+					),
+				])
+					.then(() => {
+						if (window.gapi && typeof window.gapi.load === "function") {
+							window.gapi.load("picker", () => {});
+						}
+					})
+					.catch(() => {
+						// Will retry on click
+					});
+			}
+
 			if (urlInput) {
 				urlInput.addEventListener("input", () => {
 					const val = urlInput.value.trim();
-					if (val && !/^https?:\/\//i.test(val)) {
+					if (val && !isValidGoogleDriveUrl(val)) {
+						// Always clear stale value when invalid text is entered
 						if (hidden) {
 							hidden.value = "";
 						}
@@ -1789,10 +1995,14 @@ function initGoogleDriveFields(instance, saved) {
 							selectedEl.textContent = "";
 							selectedEl.classList.add("fmd-d-none");
 						}
+						instance.state.formData[name] = "";
+						if (instance.options.saveState) {
+							instance.saveFieldValue(name, "");
+						}
 						instance.addFieldError(
 							field,
 							`${instance.getIdPrefix()}id_${name}-error`,
-							"Please enter a valid https:// Google Drive or Docs URL",
+							"Please enter a valid https://drive.google.com or https://docs.google.com URL",
 						);
 						return;
 					}
@@ -1886,7 +2096,7 @@ function initGoogleDriveFields(instance, saved) {
 				saved &&
 				typeof saved[name] === "string" &&
 				saved[name] &&
-				/^https?:\/\//i.test(saved[name])
+				isValidGoogleDriveUrl(saved[name])
 			) {
 				setAttached(saved[name], saved[name], false);
 			}

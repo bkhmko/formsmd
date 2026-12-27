@@ -76,6 +76,14 @@ export function resolveHiddenFields(instance: any): {
 	[x: string]: string;
 };
 /**
+ * Apply resolved hidden fields safely into `state.formData` and live bind spans
+ * (using `innerText`, never Markdown/HTML parsing), without overwriting existing
+ * form inputs or declared template variables.
+ *
+ * @param {Object} instance
+ */
+export function applyHiddenFieldsToState(instance: any): void;
+/**
  * Emit a structured analytics event to `options.analytics` callbacks,
  * `window.dataLayer` (when enabled), and a `CustomEvent` on the container.
  *
@@ -123,13 +131,23 @@ export function initEndScreenExtras(instance: any): void;
 export function initAntiSpamWidgets(instance: any): void;
 /**
  * Append Turnstile and/or hCaptcha response tokens to a submission FormData.
+ * Only attaches tokens on final submissions (`isFinal === true`).
  *
  * @param {Object} instance
  * @param {FormData} formData
+ * @param {boolean} [isFinal]
  * @returns {Promise<void>}
  */
 export function collectAntiSpamTokens(
 	instance: any,
 	formData: FormData,
+	isFinal?: boolean,
 ): Promise<void>;
+/**
+ * Reset single-use Turnstile / hCaptcha tokens after a POST attempt so retries
+ * never submit a stale/already-spent token.
+ *
+ * @param {Object} instance
+ */
+export function resetAntiSpamWidgets(instance: any): void;
 export function loadExternalScriptOnce(id: any, src: any): Promise<any>;

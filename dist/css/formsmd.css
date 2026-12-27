@@ -5774,10 +5774,88 @@
 }
 
 .fmd-widget-autoclose-notice {
+	position: absolute;
+	left: 50%;
+	bottom: 14px;
+	transform: translateX(-50%);
+	z-index: 20;
+	padding: 6px 14px;
+	font-size: 12px;
+	font-weight: 500;
+	color: #ffffff;
+	background: rgba(17, 17, 17, 0.85);
+	border-radius: 999px;
+	pointer-events: none;
+}
+
+.fmd-widget-close-btn {
+	background: #ffffff !important;
+	color: #111111 !important;
+	border: 1px solid rgba(0, 0, 0, 0.14) !important;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
+}
+
+.fmd-widget-close-btn:hover {
+	background: #f3f3f3 !important;
+}
+
+.fmd-root .fmd-schedule-confirm-btn {
 	margin-top: 12px;
-	text-align: center;
-	font-size: 13px;
-	opacity: 0.68;
+}
+
+.fmd-root .fmd-schedule-empty {
+	padding: 12px;
+	font-size: 14px;
+	opacity: 0.72;
+}
+
+/* Ensure Google Picker modal opens above Formsmd widget overlays */
+.picker-dialog-bg {
+	z-index: 100004 !important;
+}
+
+.picker-dialog {
+	z-index: 100005 !important;
+}
+
+/* Inline RTL support when switching languages live without swapping full-page stylesheet */
+.fmd-root[dir="rtl"] {
+	direction: rtl;
+	text-align: right;
+}
+
+.fmd-root[dir="rtl"] .fmd-form-question,
+.fmd-root[dir="rtl"] .fmd-form-description,
+.fmd-root[dir="rtl"] .fmd-form-field {
+	text-align: right;
+}
+
+.fmd-root[dir="rtl"] .fmd-question-counter {
+	left: auto;
+	right: -28px;
+	margin-right: 0;
+	margin-left: 8px;
+}
+
+.fmd-root[dir="rtl"] .fmd-choice-key {
+	margin-right: 0;
+	margin-left: 10px;
+}
+
+.fmd-root[dir="rtl"] .fmd-enter-hint {
+	margin-left: 0;
+	margin-right: 12px;
+}
+
+.fmd-root[dir="rtl"] .fmd-ui-date {
+	direction: ltr;
+	justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+	.fmd-widget-popup .fmd-widget-mount .fmd-root.fmd-px-custom {
+		--fmd-content-padding-x-custom: 24px !important;
+	}
 }
 
 /**

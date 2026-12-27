@@ -184,6 +184,8 @@ function recalculateVariables(instance) {
 			const formatted = ZERO_DECIMAL_CURRENCIES.has(currency)
 				? String(Math.round(Math.max(0, num)))
 				: Math.max(0, num).toFixed(2);
+			const prevAmount = card.getAttribute("data-fmd-amount");
+			const amountChanged = prevAmount !== null && prevAmount !== formatted;
 			card.setAttribute("data-fmd-amount", formatted);
 			const sym = card.getAttribute("data-fmd-currency-symbol") || "$";
 			const priceEl = card.querySelector(".fmd-payment-price");
@@ -192,9 +194,51 @@ function recalculateVariables(instance) {
 				const periodHtml = periodEl ? periodEl.outerHTML : "";
 				priceEl.innerHTML = `${sym}${formatted}${periodHtml}`;
 			}
+			const checkoutLink = card.querySelector(".fmd-payment-checkout-link");
+			if (checkoutLink) {
+				const providerLabel =
+					card.getAttribute("data-fmd-provider") || "Stripe";
+				checkoutLink.textContent = `Pay ${sym}${formatted} with ${providerLabel.charAt(0).toUpperCase() + providerLabel.slice(1)} ↗`;
+			}
+			const hasLiveStripe = Boolean(
+				card.getAttribute("data-fmd-stripe-key") ||
+					(instance.options &&
+						instance.options.payment &&
+						instance.options.payment.stripePublishableKey),
+			);
 			const confirmBtn = card.querySelector(".fmd-payment-confirm-btn");
-			if (confirmBtn && !confirmBtn.disabled && !card.dataset.fmdCheckoutUrl) {
-				confirmBtn.textContent = `Authorize ${sym}${formatted} (Test mode)`;
+
+			// If amount changed after payment was already confirmed, invalidate the stale receipt
+			if (amountChanged && card.classList.contains("fmd-payment-completed")) {
+				card.classList.remove("fmd-payment-completed");
+				const fieldEl = card.closest(".fmd-form-field");
+				const fieldName = fieldEl && fieldEl.getAttribute("data-fmd-name");
+				const hidden =
+					fieldEl && fieldEl.querySelector(".fmd-form-payment-input");
+				const receipt = card.querySelector(".fmd-payment-receipt");
+				if (hidden) {
+					hidden.value = "";
+				}
+				if (receipt) {
+					receipt.textContent = "";
+					receipt.classList.add("fmd-d-none");
+				}
+				if (fieldName) {
+					instance.state.formData[fieldName] = "";
+				}
+				if (confirmBtn) {
+					confirmBtn.disabled = false;
+				}
+			}
+
+			if (
+				confirmBtn &&
+				!confirmBtn.disabled &&
+				!card.getAttribute("data-fmd-checkout-url")
+			) {
+				confirmBtn.textContent = hasLiveStripe
+					? `Pay ${sym}${formatted}`
+					: `Authorize ${sym}${formatted} (Test mode)`;
 			}
 		});
 }
@@ -577,12 +621,13 @@ const activePhonePickers = new Set();
 let phonePickerDocListenerAttached = false;
 
 function handlePhonePickerDocClick(e) {
+	const path = typeof e.composedPath === "function" ? e.composedPath() : [];
 	activePhonePickers.forEach((entry) => {
 		if (!entry.wrapper.isConnected) {
 			activePhonePickers.delete(entry);
 			return;
 		}
-		if (!entry.wrapper.contains(e.target)) {
+		if (!path.includes(entry.wrapper) && !entry.wrapper.contains(e.target)) {
 			entry.close();
 		}
 	});
@@ -1189,13 +1234,19 @@ function resolveHiddenFields(instance) {
 	const hidden = {};
 	const blocked = new Set(["__proto__", "constructor", "prototype"]);
 
+	const isSafeKey = (k) =>
+		typeof k === "string" &&
+		/^[a-zA-Z_$][a-zA-Z0-9_$-]*$/.test(k) &&
+		!blocked.has(k) &&
+		!(k in Object.prototype);
+
 	// Collect allowed names and default values
 	const declaredNames = new Set();
 	if (typeof settings["hidden-fields"] === "string") {
 		settings["hidden-fields"]
 			.split(",")
 			.map((s) => s.trim())
-			.filter((s) => s && !blocked.has(s))
+			.filter(isSafeKey)
 			.forEach((s) => declaredNames.add(s));
 	}
 
@@ -1205,11 +1256,11 @@ function resolveHiddenFields(instance) {
 	} else if (Array.isArray(opts.hiddenFields)) {
 		opts.hiddenFields
 			.map((s) => String(s || "").trim())
-			.filter((s) => s && !blocked.has(s))
+			.filter(isSafeKey)
 			.forEach((s) => declaredNames.add(s));
 	} else if (opts.hiddenFields && typeof opts.hiddenFields === "object") {
 		for (const [k, v] of Object.entries(opts.hiddenFields)) {
-			if (!blocked.has(k)) {
+			if (isSafeKey(k)) {
 				declaredNames.add(k);
 				if (v !== undefined && v !== null) {
 					hidden[k] = String(v);
@@ -1227,7 +1278,7 @@ function resolveHiddenFields(instance) {
 			if (formId && rawKey.startsWith(`${formId}:`)) {
 				key = rawKey.slice(formId.length + 1);
 			}
-			if (blocked.has(key)) {
+			if (!isSafeKey(key)) {
 				continue;
 			}
 			if (captureAll || declaredNames.has(key)) {
@@ -1238,17 +1289,51 @@ function resolveHiddenFields(instance) {
 
 	// Ensure declared hidden fields without values exist as empty string
 	for (const name of declaredNames) {
-		if (!(name in hidden)) {
+		if (!Object.prototype.hasOwnProperty.call(hidden, name)) {
 			hidden[name] = "";
 		}
 	}
 
+	// Store in state.hiddenFields ONLY (never inject raw URL strings into Nunjucks/Markdown!).
+	// Runtime values are applied safely via innerText by applyHiddenFieldsToState().
 	instance.state.hiddenFields = hidden;
-	for (const [k, v] of Object.entries(hidden)) {
-		instance.state.data[k] = v;
-		instance.state.formData[k] = v;
-	}
 	return hidden;
+}
+
+/**
+ * Apply resolved hidden fields safely into `state.formData` and live bind spans
+ * (using `innerText`, never Markdown/HTML parsing), without overwriting existing
+ * form inputs or declared template variables.
+ *
+ * @param {Object} instance
+ */
+function applyHiddenFieldsToState(instance) {
+	const hidden = instance.state.hiddenFields || {};
+	const declaredVars =
+		instance.state.data &&
+		instance.state.data._variables &&
+		typeof instance.state.data._variables === "object"
+			? instance.state.data._variables
+			: {};
+	const optVars =
+		instance.options &&
+		instance.options.variables &&
+		typeof instance.options.variables === "object"
+			? instance.options.variables
+			: {};
+
+	for (const [k, v] of Object.entries(hidden)) {
+		// Never allow URL query params to clobber real form inputs or declared variables
+		if (
+			Object.prototype.hasOwnProperty.call(instance.state.fieldTypes, k) ||
+			Object.prototype.hasOwnProperty.call(declaredVars, k) ||
+			Object.prototype.hasOwnProperty.call(optVars, k)
+		) {
+			continue;
+		}
+		instance.state.formData[k] = v;
+		instance.reRenderBindElems(k);
+	}
 }
 
 /* ============================================================================
@@ -1297,9 +1382,28 @@ function emitAnalyticsEvent(instance, eventType, payload) {
 		Array.isArray(window.dataLayer)
 	) {
 		try {
+			// Redact raw PII (formData, field values, hiddenFields) from GTM dataLayer unless explicitly opted in
+			let dlPayload = fullPayload;
+			if (!analytics.includePii) {
+				const { formData, value, hiddenFields, ...safeRest } = fullPayload;
+				dlPayload = safeRest;
+				if (formData && typeof formData === "object") {
+					dlPayload.answeredFieldCount = Object.keys(formData).length;
+				}
+				if (value !== undefined) {
+					dlPayload.hasValue = Boolean(
+						value !== "" &&
+							value !== null &&
+							!(Array.isArray(value) && value.length === 0),
+					);
+				}
+				if (hiddenFields && typeof hiddenFields === "object") {
+					dlPayload.hiddenFieldKeys = Object.keys(hiddenFields);
+				}
+			}
 			window.dataLayer.push({
 				event: `fmd_${eventType}`,
-				...fullPayload,
+				...dlPayload,
 			});
 		} catch {
 			// Ignore dataLayer push failures
@@ -1332,15 +1436,18 @@ function initAnalyticsTracking(instance) {
 		return;
 	}
 	instance._analyticsBound = true;
-	instance._analyticsState = {
-		startedAt: Date.now(),
-		slideEnteredAt: Date.now(),
-		started: false,
-		submitted: false,
-		dropoffSent: false,
-		lastSlideIndex: 0,
-		lastQuestion: "",
-	};
+	// Preserve existing session analytics state across live language switches
+	if (!instance._analyticsState) {
+		instance._analyticsState = {
+			startedAt: Date.now(),
+			slideEnteredAt: Date.now(),
+			started: false,
+			submitted: false,
+			dropoffSent: false,
+			lastSlideIndex: 0,
+			lastQuestion: "",
+		};
+	}
 
 	const emitDropOffIfNeeded = () => {
 		const st = instance._analyticsState;
@@ -1368,19 +1475,11 @@ function initAnalyticsTracking(instance) {
 		});
 	};
 
-	const onVis = () => {
-		if (document.visibilityState === "hidden") {
-			emitDropOffIfNeeded();
-		}
-	};
-
 	window.addEventListener("pagehide", emitDropOffIfNeeded);
-	document.addEventListener("visibilitychange", onVis);
 
 	if (typeof instance.registerCleanup === "function") {
 		instance.registerCleanup(() => {
 			window.removeEventListener("pagehide", emitDropOffIfNeeded);
-			document.removeEventListener("visibilitychange", onVis);
 			instance._analyticsBound = false;
 		});
 	}
@@ -1520,9 +1619,12 @@ function initEndScreenExtras(instance) {
 		}
 
 		if (shareList.length > 0) {
-			const shareUrl =
-				endOpts.shareUrl ||
-				(typeof window !== "undefined" ? window.location.href : "");
+			// Default shareUrl strips query params so hidden fields / UTMs / PII aren't leaked
+			const defaultShareUrl =
+				typeof window !== "undefined" && window.location
+					? `${window.location.origin}${window.location.pathname}`
+					: "";
+			const shareUrl = endOpts.shareUrl || defaultShareUrl;
 			const shareText =
 				endOpts.shareText ||
 				(instance.state.settings && instance.state.settings.title) ||
@@ -1542,16 +1644,19 @@ function initEndScreenExtras(instance) {
 					copyBtn.className = "fmd-btn fmd-end-action-btn fmd-end-share-copy";
 					copyBtn.textContent = "Copy link";
 					copyBtn.addEventListener("click", () => {
-						const done = () => {
-							copyBtn.textContent = "Copied!";
+						const flash = (msg) => {
+							copyBtn.textContent = msg;
 							setTimeout(() => {
 								copyBtn.textContent = "Copy link";
 							}, 2000);
 						};
 						if (navigator.clipboard && navigator.clipboard.writeText) {
-							navigator.clipboard.writeText(shareUrl).then(done).catch(done);
+							navigator.clipboard
+								.writeText(shareUrl)
+								.then(() => flash("Copied!"))
+								.catch(() => flash("Copy failed"));
 						} else {
-							done();
+							flash("Copy unavailable");
 						}
 					});
 					shareBar.appendChild(copyBtn);
@@ -1659,29 +1764,38 @@ function initAntiSpamWidgets(instance) {
 		} else {
 			instance.container.appendChild(slot);
 		}
-		loadExternalScriptOnce(
-			"fmd-turnstile-script",
-			"https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
-		)
-			.then(() => {
-				if (window.turnstile && slot.isConnected) {
-					instance._antiSpamState.turnstileWidgetId = window.turnstile.render(
-						slot,
-						{
-							"sitekey": opts.turnstile.siteKey,
-							"theme": opts.turnstile.theme || "auto",
-							"size": opts.turnstile.size || "normal",
-							"callback": (token) => {
+		const mountTurnstile = () => {
+			if (window.turnstile && slot.isConnected && instance._antiSpamState) {
+				instance._antiSpamState.turnstileWidgetId = window.turnstile.render(
+					slot,
+					{
+						"sitekey": opts.turnstile.siteKey,
+						"theme": opts.turnstile.theme || "auto",
+						"size": opts.turnstile.size || "normal",
+						"callback": (token) => {
+							if (instance._antiSpamState) {
 								instance._antiSpamState.turnstileToken = token || "";
-							},
-							"expired-callback": () => {
-								instance._antiSpamState.turnstileToken = "";
-							},
+							}
 						},
-					);
-				}
-			})
-			.catch((err) => console.error("Turnstile failed to load:", err));
+						"expired-callback": () => {
+							if (instance._antiSpamState) {
+								instance._antiSpamState.turnstileToken = "";
+							}
+						},
+					},
+				);
+			}
+		};
+		if (typeof window !== "undefined" && window.turnstile) {
+			mountTurnstile();
+		} else {
+			loadExternalScriptOnce(
+				"fmd-turnstile-script",
+				"https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit",
+			)
+				.then(mountTurnstile)
+				.catch((err) => console.error("Turnstile failed to load:", err));
+		}
 	}
 
 	if (hasHcaptcha) {
@@ -1692,40 +1806,130 @@ function initAntiSpamWidgets(instance) {
 		} else {
 			instance.container.appendChild(slot);
 		}
-		loadExternalScriptOnce(
-			"fmd-hcaptcha-script",
-			"https://js.hcaptcha.com/1/api.js?render=explicit",
-		)
-			.then(() => {
-				if (window.hcaptcha && slot.isConnected) {
-					instance._antiSpamState.hcaptchaWidgetId = window.hcaptcha.render(
-						slot,
-						{
-							"sitekey": opts.hcaptcha.siteKey,
-							"theme": opts.hcaptcha.theme || "light",
-							"size": opts.hcaptcha.size || "normal",
-							"callback": (token) => {
+		const mountHcaptcha = () => {
+			if (window.hcaptcha && slot.isConnected && instance._antiSpamState) {
+				instance._antiSpamState.hcaptchaWidgetId = window.hcaptcha.render(
+					slot,
+					{
+						"sitekey": opts.hcaptcha.siteKey,
+						"theme": opts.hcaptcha.theme || "light",
+						"size": opts.hcaptcha.size || "normal",
+						"callback": (token) => {
+							if (instance._antiSpamState) {
 								instance._antiSpamState.hcaptchaToken = token || "";
-							},
-							"expired-callback": () => {
-								instance._antiSpamState.hcaptchaToken = "";
-							},
+							}
 						},
-					);
+						"expired-callback": () => {
+							if (instance._antiSpamState) {
+								instance._antiSpamState.hcaptchaToken = "";
+							}
+						},
+					},
+				);
+			}
+		};
+		if (typeof window !== "undefined" && window.hcaptcha) {
+			mountHcaptcha();
+		} else {
+			loadExternalScriptOnce(
+				"fmd-hcaptcha-script",
+				"https://js.hcaptcha.com/1/api.js?render=explicit",
+			)
+				.then(mountHcaptcha)
+				.catch((err) => console.error("hCaptcha failed to load:", err));
+		}
+	}
+	if (typeof instance.registerCleanup === "function") {
+		instance.registerCleanup(() => {
+			const st = instance._antiSpamState;
+			if (!st) {
+				return;
+			}
+			if (
+				st.turnstileWidgetId !== null &&
+				st.turnstileWidgetId !== undefined &&
+				typeof window !== "undefined" &&
+				window.turnstile &&
+				typeof window.turnstile.remove === "function"
+			) {
+				try {
+					window.turnstile.remove(st.turnstileWidgetId);
+				} catch {
+					// Ignore
 				}
-			})
-			.catch((err) => console.error("hCaptcha failed to load:", err));
+			}
+			if (
+				st.hcaptchaWidgetId !== null &&
+				st.hcaptchaWidgetId !== undefined &&
+				typeof window !== "undefined" &&
+				window.hcaptcha &&
+				typeof window.hcaptcha.remove === "function"
+			) {
+				try {
+					window.hcaptcha.remove(st.hcaptchaWidgetId);
+				} catch {
+					// Ignore
+				}
+			}
+			instance._antiSpamState = null;
+		});
+	}
+}
+
+/**
+ * Reset single-use Turnstile / hCaptcha tokens after a POST attempt so retries
+ * never submit a stale/already-spent token.
+ *
+ * @param {Object} instance
+ */
+function resetAntiSpamWidgets(instance) {
+	const st = instance._antiSpamState;
+	if (!st) {
+		return;
+	}
+	st.turnstileToken = "";
+	st.hcaptchaToken = "";
+	if (
+		st.turnstileWidgetId !== null &&
+		st.turnstileWidgetId !== undefined &&
+		typeof window !== "undefined" &&
+		window.turnstile &&
+		typeof window.turnstile.reset === "function"
+	) {
+		try {
+			window.turnstile.reset(st.turnstileWidgetId);
+		} catch {
+			// Ignore
+		}
+	}
+	if (
+		st.hcaptchaWidgetId !== null &&
+		st.hcaptchaWidgetId !== undefined &&
+		typeof window !== "undefined" &&
+		window.hcaptcha &&
+		typeof window.hcaptcha.reset === "function"
+	) {
+		try {
+			window.hcaptcha.reset(st.hcaptchaWidgetId);
+		} catch {
+			// Ignore
+		}
 	}
 }
 
 /**
  * Append Turnstile and/or hCaptcha response tokens to a submission FormData.
+ * Only attaches tokens on final submissions (`isFinal === true`).
  *
  * @param {Object} instance
  * @param {FormData} formData
+ * @param {boolean} [isFinal]
  * @returns {Promise<void>}
  */
-async function collectAntiSpamTokens(instance, formData) {
+async function collectAntiSpamTokens(instance, formData, isFinal) {
+	if (isFinal === false) {
+		return;
+	}
 	const opts = instance.options || {};
 	const st = instance._antiSpamState || {};
 
@@ -1777,10 +1981,12 @@ exports.initTimeEstimates = initTimeEstimates;
 exports.initAutoPartialCapture = initAutoPartialCapture;
 exports.applyFormGating = applyFormGating;
 exports.resolveHiddenFields = resolveHiddenFields;
+exports.applyHiddenFieldsToState = applyHiddenFieldsToState;
 exports.emitAnalyticsEvent = emitAnalyticsEvent;
 exports.initAnalyticsTracking = initAnalyticsTracking;
 exports.buildResponseSummaryText = buildResponseSummaryText;
 exports.initEndScreenExtras = initEndScreenExtras;
 exports.initAntiSpamWidgets = initAntiSpamWidgets;
 exports.collectAntiSpamTokens = collectAntiSpamTokens;
+exports.resetAntiSpamWidgets = resetAntiSpamWidgets;
 exports.loadExternalScriptOnce = loadExternalScriptOnce;

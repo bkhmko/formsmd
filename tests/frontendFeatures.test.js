@@ -339,9 +339,26 @@ describe("Frontend form-runner features (1-10)", () => {
 		await flushAsync();
 		expect(f.state.formData.order).toContain("Ref PI_49");
 
-		// Simulate Calendly postMessage booking event
+		// Simulate spoofed Calendly postMessage (wrong source/origin -> MUST be ignored)
 		window.dispatchEvent(
 			new MessageEvent("message", {
+				origin: "https://evil.example",
+				data: {
+					event: "calendly.event_scheduled",
+					payload: { event: { uri: "https://evil.example/fake" } },
+				},
+			}),
+		);
+		expect(f.state.formData.call || "").toBe("");
+
+		// Simulate verified Calendly postMessage from the actual iframe & trusted origin
+		const calIframe = mount.querySelector(".fmd-schedule-iframe");
+		expect(calIframe).not.toBeNull();
+		expect(calIframe.getAttribute("src")).toContain("embed_domain=");
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				origin: "https://calendly.com",
+				source: calIframe.contentWindow,
 				data: {
 					event: "calendly.event_scheduled",
 					payload: { event: { uri: "https://api.calendly.com/events/abc" } },
@@ -414,5 +431,159 @@ describe("Frontend form-runner features (1-10)", () => {
 		);
 		expect(warnSpy).not.toHaveBeenCalled();
 		warnSpy.mockRestore();
+	});
+
+	test("11. Audit regressions: hidden-field Markdown/XSS injection blocked & label recall fallback live", async () => {
+		window.history.replaceState(
+			{},
+			"",
+			"/?utm=x%0A%0A%5BVerify%5D(https%3A%2F%2Fevil.example)%0A%0Apw*%20%3D%20TextInput(question%3D%22PW%22)&score=999&hasOwnProperty=1",
+		);
+		const c = new Composer({ id: "sec-audit", hiddenFields: "utm" });
+		c.variables({ score: 10 });
+		c.slide({});
+		c.p("Campaign: {$ utm $}");
+		c.textInput("nick", { question: "Nickname" });
+		c.slide({});
+		c.textInput("followup", { question: "Hi {$ nick | friend $}, details?" });
+
+		const mount = document.createElement("div");
+		document.body.appendChild(mount);
+		const f = new Formsmd(c.template, mount, {
+			saveState: false,
+			sanitize: false,
+			hiddenFields: true,
+		});
+		f.init();
+		await flushAsync();
+
+		// No injected <input name="pw"> or phishing <a> tag even with sanitize:false
+		expect(mount.querySelector('input[name="pw"]')).toBeNull();
+		expect(mount.querySelector('a[href*="evil.example"]')).toBeNull();
+		// Declared variable `score` and prototype key `hasOwnProperty` not clobbered by URL
+		expect(f.state.formData.score).toBe(10);
+		expect(
+			Object.prototype.hasOwnProperty.call(f.state.formData, "hasOwnProperty"),
+		).toBe(false);
+
+		// Live recall with fallback works INSIDE a question label
+		const qLabel = mount.querySelector('label[for="sec-audit:id_followup"]');
+		const bindSpan = qLabel.querySelector("span[data-fmd-bind-nick]");
+		expect(bindSpan).not.toBeNull();
+		expect(bindSpan.textContent).toBe("friend");
+
+		const nickInp = mount.querySelector('input[name="nick"]');
+		nickInp.value = "Taylor";
+		nickInp.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(bindSpan.textContent).toBe("Taylor");
+
+		// Whitespace-only falls back cleanly
+		nickInp.value = "   ";
+		nickInp.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(bindSpan.textContent).toBe("friend");
+		f.destroy();
+	});
+
+	test("12. Audit regressions: Stripe fails closed, Drive strict HTTPS, Scheduler explicit confirm, Captcha reset/remove", async () => {
+		const bookCalls = [];
+		const c = new Composer({ id: "hardening-test", postUrl: "/api/submit" });
+		c.slide({});
+		c.paymentInput("pay", {
+			question: "Checkout",
+			amount: 29,
+			stripeKey: "pk_test_123",
+		});
+		c.slide({});
+		c.googleDriveInput("drive", { question: "Drive link" });
+		c.slide({});
+		c.schedulingInput("slot", { question: "Meeting" });
+
+		const mount = document.createElement("div");
+		document.body.appendChild(mount);
+		const removedWidgets = [];
+		const resetWidgets = [];
+		window.turnstile = {
+			render: (_el, cfg) => {
+				cfg.callback("tok-1");
+				return "wid-1";
+			},
+			getResponse: () => "tok-1",
+			reset: (id) => resetWidgets.push(id),
+			remove: (id) => removedWidgets.push(id),
+		};
+
+		const f = new Formsmd(c.template, mount, {
+			saveState: false,
+			turnstile: { siteKey: "ts-site-key" },
+			scheduling: {
+				fetchSlots: async () => ({
+					dates: [
+						{ iso: "2027-02-01", label: "Mon, Feb 1", slots: ["09:00 AM"] },
+						{ iso: "2027-02-02", label: "Tue, Feb 2", slots: ["02:00 PM"] },
+					],
+				}),
+				bookSlot: async (info) => {
+					bookCalls.push(info);
+					return { bookingId: "BK-1" };
+				},
+			},
+		});
+		f.init();
+		await flushAsync();
+
+		// Stripe with stripeKey and no intentUrl/onConfirm MUST NOT mark paid
+		const payBtn = mount.querySelector(".fmd-payment-confirm-btn");
+		payBtn.disabled = false;
+		payBtn.click();
+		await flushAsync();
+		expect(f.state.formData.pay || "").toBe("");
+		expect(mount.querySelector(".fmd-payment-error").textContent).toContain(
+			"not configured",
+		);
+
+		// Drive accepts drive.google.com HTTPS and clears stale value on invalid URL
+		const driveInp = mount.querySelector(".fmd-gdrive-url-input");
+		driveInp.value = "https://drive.google.com/file/d/123/view";
+		driveInp.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(f.state.formData.drive).toBe(
+			"https://drive.google.com/file/d/123/view",
+		);
+		driveInp.value = "http://evil.example.com/bad";
+		driveInp.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(f.state.formData.drive).toBe("");
+
+		// Scheduler does NOT POST bookSlot on browse clicks; requires Confirm booking click
+		const slotBtn = mount.querySelector(".fmd-schedule-slot-btn");
+		slotBtn.click();
+		expect(bookCalls.length).toBe(0);
+		const confirmBookBtn = mount.querySelector(".fmd-schedule-confirm-btn");
+		expect(confirmBookBtn.classList.contains("fmd-d-none")).toBe(false);
+		confirmBookBtn.click();
+		await flushAsync();
+		expect(bookCalls.length).toBe(1);
+		expect(f.state.formData.slot).toContain("Ref BK-1");
+
+		// Iframe widget rejects spoofed postMessage and safely escapes <!--<script>
+		const completed = [];
+		const wIframe = FormsmdWidget.popup("Test <!--<script>", {
+			isolate: "iframe",
+			autoOpen: true,
+			onCompletion: (j) => completed.push(j),
+		});
+		const ifr = wIframe.element.querySelector("iframe");
+		expect(ifr.srcdoc).not.toContain("<!--<script>");
+		expect(ifr.srcdoc).toContain("overflow:auto");
+		window.dispatchEvent(
+			new MessageEvent("message", {
+				data: { type: "fmd:widget-complete", widgetId: "fmd_widget_popup_1" },
+			}),
+		);
+		expect(completed.length).toBe(0);
+		wIframe.destroy();
+
+		// Turnstile widget cleaned up on destroy()
+		f.destroy();
+		expect(removedWidgets).toContain("wid-1");
+		delete window.turnstile;
 	});
 });

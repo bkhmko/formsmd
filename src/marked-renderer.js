@@ -250,9 +250,9 @@ renderer.paragraph = function (text) {
 		const fieldName = matchesFormField[1];
 		const fieldInputType = matchesFormField[3].toLowerCase();
 		const fieldRequired = matchesFormField[2] ? true : false;
-		// Strip HTML tags from params EXCEPT live bind spans (<span data-fmd-bind-...></span>)
+		// Strip HTML tags from params EXCEPT live bind spans (<span data-fmd-bind-... [data-fmd-fallback="..."]></span>)
 		const fieldParams = matchesFormField[4].replace(
-			/<(?!\/?span(?:\s+data-fmd-bind-[a-zA-Z0-9_$-]+)?\s*>)[^>]+>/gi,
+			/<(?!\/?span(?:\s+data-fmd-bind-[a-zA-Z0-9_$-]+(?:\s+data-fmd-fallback="[^"]*")?)?\s*>)[^>]+>/gi,
 			"",
 		);
 		try {

@@ -62,6 +62,7 @@ export function safeEvalExpression(expr: string, context: any): any;
  * Sets SANITIZE_DOM: false so legitimate form field `name` attributes like
  * `role`, `name`, `title`, `action`, `method`, `id`, `submit` are preserved
  * while XSS payloads (<script>, onerror, javascript: URLs) are stripped.
+ * Allows <iframe> only for trusted scheduling/video embed origins.
  *
  * @param {string} html
  * @param {Function} createDOMPurifyFn

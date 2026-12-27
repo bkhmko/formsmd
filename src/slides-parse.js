@@ -241,7 +241,24 @@ const endSlideTemplate = `
  * @returns {{template: string, slideType:"start"|"body"|"end"}} template with
  * parsed slides, type of the slide
  */
-function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
+function decodeAttrEntities(val) {
+	return String(val || "")
+		.replace(/&#124;/g, "|")
+		.replace(/&#92;/g, "\\")
+		.replace(/&quot;/g, '"')
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&amp;/g, "&");
+}
+
+function parseSlide(
+	template,
+	isForm,
+	isFirstSlide,
+	btnSettings,
+	localization,
+	messageOverrides,
+) {
 	const content = [];
 	let isFormSlide = false;
 	let jump = "";
@@ -295,7 +312,7 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 
 			// Start slides are defined using the line "-> START"
 			if (line.toLowerCase() === "start") {
-				startBtn = getTranslation(localization, "start-btn");
+				startBtn = getTranslation(localization, "start-btn", messageOverrides);
 				slideType = "start";
 			}
 			// Start slides with custom start buttons are defined using the line
@@ -314,9 +331,16 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				let rawRedirect = line.slice(3).trim().slice(2).trim();
 				// Restore any bind spans inside redirect URLs back into {{ field }} placeholders
 				rawRedirect = rawRedirect.replace(
-					/<span\s+data-fmd-bind-([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s+data-fmd-fallback="([^"]*)")?[^>]*>.*?<\/span>/g,
-					(m, varName, fb) =>
-						fb ? `{{${varName} ?? ${fb}}}` : `{{${varName}}}`,
+					/<span\s+data-fmd-bind-([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s+data-fmd-fallback="((?:\{% raw %\}[\s\S]*?\{% endraw %\}|[^"])*)")?[^>]*>.*?<\/span>/g,
+					(m, varName, fb) => {
+						if (!fb) {
+							return `{{${varName}}}`;
+						}
+						const unwrapped = fb
+							.replace(/^\{% raw %\}/, "")
+							.replace(/\{% endraw %\}$/, "");
+						return `{{${varName} ?? ${decodeAttrEntities(unwrapped)}}}`;
+					},
 				);
 				if (isSafeUrl(rawRedirect)) {
 					const escapedRedirect = escapeAttr(rawRedirect);
@@ -493,8 +517,12 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				autoAdvance: autoAdvance,
 				media: hasMedia ? media : null,
 				translations: {
-					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
-					nextBtn: getTranslation(localization, "next-btn"),
+					formSubmitBtn: getTranslation(
+						localization,
+						"form-submit-btn",
+						messageOverrides,
+					),
+					nextBtn: getTranslation(localization, "next-btn", messageOverrides),
 				},
 			},
 			true,
@@ -525,8 +553,12 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				autoAdvance: autoAdvance,
 				media: hasMedia ? media : null,
 				translations: {
-					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
-					nextBtn: getTranslation(localization, "next-btn"),
+					formSubmitBtn: getTranslation(
+						localization,
+						"form-submit-btn",
+						messageOverrides,
+					),
+					nextBtn: getTranslation(localization, "next-btn", messageOverrides),
 				},
 			},
 			true,
@@ -546,7 +578,11 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				media: hasMedia ? media : null,
 				btnSettings: btnSettings,
 				translations: {
-					restartBtn: getTranslation(localization, "restart-btn"),
+					restartBtn: getTranslation(
+						localization,
+						"restart-btn",
+						messageOverrides,
+					),
 				},
 			},
 			true,
@@ -577,6 +613,7 @@ function parseSlides(
 	btnSettings,
 	localization,
 	slideDelimiter,
+	messageOverrides,
 ) {
 	const startSlides = [];
 	const bodySlides = [];
@@ -599,6 +636,7 @@ function parseSlides(
 			isFirstSlide,
 			btnSettings,
 			localization,
+			messageOverrides,
 		);
 		if (parsedSlide.slideType === "start") {
 			startSlides.push(parsedSlide.template);
@@ -627,20 +665,24 @@ function parseSlides(
 				content: isForm
 					? [
 							`<div class="fmd-text-center">`,
-							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "form-submitted-title")}</h1>`,
-							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "form-submitted-subtitle")}</p>`,
+							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "form-submitted-title", messageOverrides)}</h1>`,
+							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "form-submitted-subtitle", messageOverrides)}</p>`,
 							`</div>\n`,
 						].join("\n")
 					: [
 							`<div class="fmd-text-center">`,
-							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "end-slide-title")}</h1>`,
-							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "end-slide-subtitle")}</p>`,
+							`	<h1 class="fmd-h2 fmd-mb-2">${getTranslation(localization, "end-slide-title", messageOverrides)}</h1>`,
+							`	<p class="fmd-fs-lead fmd-mb-1">${getTranslation(localization, "end-slide-subtitle", messageOverrides)}</p>`,
 							`</div>\n`,
 						].join("\n"),
 				redirect: "",
 				btnSettings: btnSettings,
 				translations: {
-					restartBtn: getTranslation(localization, "restart-btn"),
+					restartBtn: getTranslation(
+						localization,
+						"restart-btn",
+						messageOverrides,
+					),
 				},
 			},
 			true,

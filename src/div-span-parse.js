@@ -101,12 +101,18 @@ function parseBindSpans(template) {
 					.replace(/&/g, "&amp;")
 					.replace(/"/g, "&quot;")
 					.replace(/</g, "&lt;")
-					.replace(/>/g, "&gt;");
-				const njEscaped = fallback
+					.replace(/>/g, "&gt;")
+					.replace(/\|/g, "&#124;")
+					.replace(/\\/g, "&#92;");
+				const hasTemplateSyntax = /\{\{|\{%/.test(attrEscaped);
+				const safeAttr = hasTemplateSyntax
+					? `{% raw %}${attrEscaped}{% endraw %}`
+					: attrEscaped;
+				const njEscaped = attrEscaped
 					.replace(/\\/g, "\\\\")
 					.replace(/"/g, '\\"')
 					.replace(/\n/g, " ");
-				return `<span data-fmd-bind-${name} data-fmd-fallback="${attrEscaped}">{{ ${name} or "${njEscaped}" }}</span>`;
+				return `<span data-fmd-bind-${name} data-fmd-fallback="${safeAttr}">{{ ${name} or "${njEscaped}" }}</span>`;
 			}
 			return `<span data-fmd-bind-${name}>{{ ${name} }}</span>`;
 		},

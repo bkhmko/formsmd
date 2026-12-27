@@ -481,8 +481,14 @@ export class Formsmd {
 	 */
 	fileInputResetBtnOnClick: (e: MouseEvent) => void;
 	/**
+	 * Abort any in-flight direct upload for a field and clear its uploaded state.
+	 *
+	 * @param {string} fieldName
+	 */
+	abortDirectFileUpload: (fieldName: string) => void;
+	/**
 	 * Upload selected files directly to a signed URL or upload endpoint with
-	 * live XMLHttpRequest progress feedback.
+	 * live XMLHttpRequest progress feedback and race-safe cancellation.
 	 *
 	 * @param {string} fieldName
 	 * @param {Array.<File>} files
@@ -722,6 +728,7 @@ export class Formsmd {
 	_activeLanguage: string;
 	_preserveSlideIndex: number;
 	_preserveFormData: {};
+	_isLanguageSwitchInit: boolean;
 	/**
 	 * Wrap a native <input type="date"> in clean segmented
 	 * Month / Day / Year (MM / DD / YYYY) underlined inputs with auto-advance,
@@ -787,50 +794,6 @@ export const FormsmdWidget: {
 		open: Function;
 		close: Function;
 		toggle: Function;
-		/**
-		 * Theme for the page or form.
-		 *
-		 * @typedef {Object} ThemeType
-		 * @property {string} [accent] The primary color (must be HTML name, hex code, or RGB) used on buttons, form fields, etc.
-		 * @property {string} [accentForeground] The text color (must be HTML name, hex code, or RGB) used on `accent` background, for example, the text on buttons.
-		 * @property {string} [backgroundColor] The `background-color` of the page (must be HTML name, hex code, or RGB).
-		 * @property {string} [color] The `color` of the text on the page (must be HTML name, hex code, or RGB).
-		 */
-		/**
-		 * Options for the page or form.
-		 *
-		 * @typedef {Object} OptionsType
-		 * @property {"light"|"dark"} [colorScheme] The default or initial color scheme of the page. Default is `"light"`.
-		 * @property {string} [errorFieldKey] The key used to identify the field in error objects. Default is `"field"`.
-		 * @property {string} [errorMessageKey] The key used to identify the error message in error objects. Default is `"message"`.
-		 * @property {"hide"|"show"} [footer] Controls visibility of the footer.
-		 * @property {"hide"|"show"} [formsmdBranding] Controls visibility of the Forms.md branding.
-		 * @property {Object} [getHeaders] Headers for GET requests.
-		 * @property {boolean} [isFullPage] Whether to render in full page mode. Default is `false`.
-		 * @property {number} [paddingInlineBottom] Padding bottom for inline pages or forms. Default is `20`.
-		 * @property {number} [paddingInlineHorizontal] Horizontal padding for inline pages or forms. Default is `0`.
-		 * @property {number} [paddingInlineTop] Padding top for inline pages or forms. Default is `20`.
-		 * @property {"hide"|"show"|"decorative"} [pageProgress] Controls visibility and function of the page progress.
-		 * @property {Object} [postData] Extra data sent with POST requests.
-		 * @property {Object} [postHeaders] Headers for POST requests.
-		 * @property {boolean} [prioritizeURLFormData] Whether to prioritize URL form data. Default is `false`.
-		 * @property {RecaptchaType} [recaptcha] The Google reCAPTCHA attributes.
-		 * @property {boolean} [sanitize] Whether to sanitize template. Default is `true`.
-		 * @property {boolean} [saveState] Whether to save form data in local storage. Default is `true`.
-		 * @property {boolean} [sendFilesAsBase64] Whether to send files as base64. Default is `false`.
-		 * @property {boolean} [setColorSchemeAttrsAgain] Whether to set color scheme attributes again.
-		 * @property {"hide"|"show"} [slideControls] Controls visibility of next and previous buttons.
-		 * @property {number} [startSlide] The index of the first slide to make active. Default is `0`.
-		 * @property {ThemeType} [themeDark] Dark theme.
-		 * @property {ThemeType} [themeLight] Light theme.
-		 */
-		/**
-		 * Create an instance of the class.
-		 *
-		 * @param {string} template
-		 * @param {Document|HTMLElement|Element} container
-		 * @param {OptionsType} options
-		 */
 		destroy: Function;
 		element: HTMLElement;
 		instance: any;
@@ -842,50 +805,6 @@ export const FormsmdWidget: {
 		open: Function;
 		close: Function;
 		toggle: Function;
-		/**
-		 * Theme for the page or form.
-		 *
-		 * @typedef {Object} ThemeType
-		 * @property {string} [accent] The primary color (must be HTML name, hex code, or RGB) used on buttons, form fields, etc.
-		 * @property {string} [accentForeground] The text color (must be HTML name, hex code, or RGB) used on `accent` background, for example, the text on buttons.
-		 * @property {string} [backgroundColor] The `background-color` of the page (must be HTML name, hex code, or RGB).
-		 * @property {string} [color] The `color` of the text on the page (must be HTML name, hex code, or RGB).
-		 */
-		/**
-		 * Options for the page or form.
-		 *
-		 * @typedef {Object} OptionsType
-		 * @property {"light"|"dark"} [colorScheme] The default or initial color scheme of the page. Default is `"light"`.
-		 * @property {string} [errorFieldKey] The key used to identify the field in error objects. Default is `"field"`.
-		 * @property {string} [errorMessageKey] The key used to identify the error message in error objects. Default is `"message"`.
-		 * @property {"hide"|"show"} [footer] Controls visibility of the footer.
-		 * @property {"hide"|"show"} [formsmdBranding] Controls visibility of the Forms.md branding.
-		 * @property {Object} [getHeaders] Headers for GET requests.
-		 * @property {boolean} [isFullPage] Whether to render in full page mode. Default is `false`.
-		 * @property {number} [paddingInlineBottom] Padding bottom for inline pages or forms. Default is `20`.
-		 * @property {number} [paddingInlineHorizontal] Horizontal padding for inline pages or forms. Default is `0`.
-		 * @property {number} [paddingInlineTop] Padding top for inline pages or forms. Default is `20`.
-		 * @property {"hide"|"show"|"decorative"} [pageProgress] Controls visibility and function of the page progress.
-		 * @property {Object} [postData] Extra data sent with POST requests.
-		 * @property {Object} [postHeaders] Headers for POST requests.
-		 * @property {boolean} [prioritizeURLFormData] Whether to prioritize URL form data. Default is `false`.
-		 * @property {RecaptchaType} [recaptcha] The Google reCAPTCHA attributes.
-		 * @property {boolean} [sanitize] Whether to sanitize template. Default is `true`.
-		 * @property {boolean} [saveState] Whether to save form data in local storage. Default is `true`.
-		 * @property {boolean} [sendFilesAsBase64] Whether to send files as base64. Default is `false`.
-		 * @property {boolean} [setColorSchemeAttrsAgain] Whether to set color scheme attributes again.
-		 * @property {"hide"|"show"} [slideControls] Controls visibility of next and previous buttons.
-		 * @property {number} [startSlide] The index of the first slide to make active. Default is `0`.
-		 * @property {ThemeType} [themeDark] Dark theme.
-		 * @property {ThemeType} [themeLight] Light theme.
-		 */
-		/**
-		 * Create an instance of the class.
-		 *
-		 * @param {string} template
-		 * @param {Document|HTMLElement|Element} container
-		 * @param {OptionsType} options
-		 */
 		destroy: Function;
 		element: HTMLElement;
 		instance: any;
@@ -897,50 +816,6 @@ export const FormsmdWidget: {
 		open: Function;
 		close: Function;
 		toggle: Function;
-		/**
-		 * Theme for the page or form.
-		 *
-		 * @typedef {Object} ThemeType
-		 * @property {string} [accent] The primary color (must be HTML name, hex code, or RGB) used on buttons, form fields, etc.
-		 * @property {string} [accentForeground] The text color (must be HTML name, hex code, or RGB) used on `accent` background, for example, the text on buttons.
-		 * @property {string} [backgroundColor] The `background-color` of the page (must be HTML name, hex code, or RGB).
-		 * @property {string} [color] The `color` of the text on the page (must be HTML name, hex code, or RGB).
-		 */
-		/**
-		 * Options for the page or form.
-		 *
-		 * @typedef {Object} OptionsType
-		 * @property {"light"|"dark"} [colorScheme] The default or initial color scheme of the page. Default is `"light"`.
-		 * @property {string} [errorFieldKey] The key used to identify the field in error objects. Default is `"field"`.
-		 * @property {string} [errorMessageKey] The key used to identify the error message in error objects. Default is `"message"`.
-		 * @property {"hide"|"show"} [footer] Controls visibility of the footer.
-		 * @property {"hide"|"show"} [formsmdBranding] Controls visibility of the Forms.md branding.
-		 * @property {Object} [getHeaders] Headers for GET requests.
-		 * @property {boolean} [isFullPage] Whether to render in full page mode. Default is `false`.
-		 * @property {number} [paddingInlineBottom] Padding bottom for inline pages or forms. Default is `20`.
-		 * @property {number} [paddingInlineHorizontal] Horizontal padding for inline pages or forms. Default is `0`.
-		 * @property {number} [paddingInlineTop] Padding top for inline pages or forms. Default is `20`.
-		 * @property {"hide"|"show"|"decorative"} [pageProgress] Controls visibility and function of the page progress.
-		 * @property {Object} [postData] Extra data sent with POST requests.
-		 * @property {Object} [postHeaders] Headers for POST requests.
-		 * @property {boolean} [prioritizeURLFormData] Whether to prioritize URL form data. Default is `false`.
-		 * @property {RecaptchaType} [recaptcha] The Google reCAPTCHA attributes.
-		 * @property {boolean} [sanitize] Whether to sanitize template. Default is `true`.
-		 * @property {boolean} [saveState] Whether to save form data in local storage. Default is `true`.
-		 * @property {boolean} [sendFilesAsBase64] Whether to send files as base64. Default is `false`.
-		 * @property {boolean} [setColorSchemeAttrsAgain] Whether to set color scheme attributes again.
-		 * @property {"hide"|"show"} [slideControls] Controls visibility of next and previous buttons.
-		 * @property {number} [startSlide] The index of the first slide to make active. Default is `0`.
-		 * @property {ThemeType} [themeDark] Dark theme.
-		 * @property {ThemeType} [themeLight] Light theme.
-		 */
-		/**
-		 * Create an instance of the class.
-		 *
-		 * @param {string} template
-		 * @param {Document|HTMLElement|Element} container
-		 * @param {OptionsType} options
-		 */
 		destroy: Function;
 		element: HTMLElement;
 		instance: any;
@@ -952,50 +827,6 @@ export const FormsmdWidget: {
 		open: Function;
 		close: Function;
 		toggle: Function;
-		/**
-		 * Theme for the page or form.
-		 *
-		 * @typedef {Object} ThemeType
-		 * @property {string} [accent] The primary color (must be HTML name, hex code, or RGB) used on buttons, form fields, etc.
-		 * @property {string} [accentForeground] The text color (must be HTML name, hex code, or RGB) used on `accent` background, for example, the text on buttons.
-		 * @property {string} [backgroundColor] The `background-color` of the page (must be HTML name, hex code, or RGB).
-		 * @property {string} [color] The `color` of the text on the page (must be HTML name, hex code, or RGB).
-		 */
-		/**
-		 * Options for the page or form.
-		 *
-		 * @typedef {Object} OptionsType
-		 * @property {"light"|"dark"} [colorScheme] The default or initial color scheme of the page. Default is `"light"`.
-		 * @property {string} [errorFieldKey] The key used to identify the field in error objects. Default is `"field"`.
-		 * @property {string} [errorMessageKey] The key used to identify the error message in error objects. Default is `"message"`.
-		 * @property {"hide"|"show"} [footer] Controls visibility of the footer.
-		 * @property {"hide"|"show"} [formsmdBranding] Controls visibility of the Forms.md branding.
-		 * @property {Object} [getHeaders] Headers for GET requests.
-		 * @property {boolean} [isFullPage] Whether to render in full page mode. Default is `false`.
-		 * @property {number} [paddingInlineBottom] Padding bottom for inline pages or forms. Default is `20`.
-		 * @property {number} [paddingInlineHorizontal] Horizontal padding for inline pages or forms. Default is `0`.
-		 * @property {number} [paddingInlineTop] Padding top for inline pages or forms. Default is `20`.
-		 * @property {"hide"|"show"|"decorative"} [pageProgress] Controls visibility and function of the page progress.
-		 * @property {Object} [postData] Extra data sent with POST requests.
-		 * @property {Object} [postHeaders] Headers for POST requests.
-		 * @property {boolean} [prioritizeURLFormData] Whether to prioritize URL form data. Default is `false`.
-		 * @property {RecaptchaType} [recaptcha] The Google reCAPTCHA attributes.
-		 * @property {boolean} [sanitize] Whether to sanitize template. Default is `true`.
-		 * @property {boolean} [saveState] Whether to save form data in local storage. Default is `true`.
-		 * @property {boolean} [sendFilesAsBase64] Whether to send files as base64. Default is `false`.
-		 * @property {boolean} [setColorSchemeAttrsAgain] Whether to set color scheme attributes again.
-		 * @property {"hide"|"show"} [slideControls] Controls visibility of next and previous buttons.
-		 * @property {number} [startSlide] The index of the first slide to make active. Default is `0`.
-		 * @property {ThemeType} [themeDark] Dark theme.
-		 * @property {ThemeType} [themeLight] Light theme.
-		 */
-		/**
-		 * Create an instance of the class.
-		 *
-		 * @param {string} template
-		 * @param {Document|HTMLElement|Element} container
-		 * @param {OptionsType} options
-		 */
 		destroy: Function;
 		element: HTMLElement;
 		instance: any;
