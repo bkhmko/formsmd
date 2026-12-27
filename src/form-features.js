@@ -1,0 +1,1152 @@
+"use strict";
+
+const { escape$1, safeEvalExpression } = require("./helpers");
+const { placeholdersAndCallingCodes } = require("./phone-numbers");
+
+const ZERO_DECIMAL_CURRENCIES = new Set(["JPY", "KRW", "VND", "CLP", "ISK"]);
+
+/**
+ * Convert an ISO 3166-1 alpha-2 country code ("US", "GB") to its flag emoji.
+ *
+ * @param {string} code
+ * @returns {string}
+ */
+function isoToFlag(code) {
+	if (!code || typeof code !== "string" || code.length !== 2) {
+		return "🌐";
+	}
+	const upper = code.toUpperCase();
+	const a = upper.charCodeAt(0);
+	const b = upper.charCodeAt(1);
+	if (a < 65 || a > 90 || b < 65 || b > 90) {
+		return "🌐";
+	}
+	return String.fromCodePoint(127397 + a, 127397 + b);
+}
+
+/**
+ * Resolve a readable English country name from an ISO-2 code.
+ *
+ * @param {string} code
+ * @returns {string}
+ */
+let regionNamesInstance = null;
+function getCountryName(code) {
+	try {
+		if (
+			!regionNamesInstance &&
+			typeof Intl !== "undefined" &&
+			Intl.DisplayNames
+		) {
+			regionNamesInstance = new Intl.DisplayNames(["en"], { type: "region" });
+		}
+		if (regionNamesInstance) {
+			return regionNamesInstance.of(code.toUpperCase()) || code;
+		}
+	} catch {
+		// Fallback to ISO code
+	}
+	return code;
+}
+
+/* ============================================================================
+ * 1. Variables, Scoring & Calculations (@score, @price, custom vars)
+ * ========================================================================== */
+
+/**
+ * Parse a single calculation rule string such as:
+ *   "score += 10 when confirm == 'Yes'"
+ *   "price = seats * 29"
+ *
+ * @param {string} raw
+ * @returns {{target: string, op: string, expr: string, when: string}|null}
+ */
+function parseCalcRule(raw) {
+	const str = String(raw || "").trim();
+	const match = str.match(
+		/^([A-Za-z_][\w]*)\s*(\+=|-=|\*=|\/=|=)\s*(.+?)(?:\s+when\s+(.+))?$/i,
+	);
+	if (!match) {
+		return null;
+	}
+	return {
+		target: match[1].trim(),
+		op: match[2].trim(),
+		expr: match[3].trim(),
+		when: match[4] ? match[4].trim() : "",
+	};
+}
+
+/**
+ * Recalculate all declared variables & slide calculation rules, sync them into
+ * `instance.state.variables` and `instance.state.formData`, update live bindings,
+ * and refresh any dynamic Payment cards (`data-fmd-amount-var`).
+ *
+ * @param {Object} instance
+ */
+function recalculateVariables(instance) {
+	const baseFromData =
+		instance.state.data &&
+		instance.state.data._variables &&
+		typeof instance.state.data._variables === "object"
+			? instance.state.data._variables
+			: {};
+	const baseFromOpts =
+		instance.options &&
+		instance.options.variables &&
+		typeof instance.options.variables === "object"
+			? instance.options.variables
+			: {};
+
+	const vars = {
+		...baseFromData,
+		...baseFromOpts,
+	};
+
+	const slidesWithCalcs = instance.container.querySelectorAll(
+		".fmd-slide[data-fmd-calcs]",
+	);
+	if (Object.keys(vars).length === 0 && slidesWithCalcs.length === 0) {
+		return;
+	}
+
+	slidesWithCalcs.forEach((slide) => {
+		let parsedRules = slide._fmdParsedCalcs;
+		if (!parsedRules) {
+			let rawRules = [];
+			try {
+				rawRules = JSON.parse(slide.getAttribute("data-fmd-calcs") || "[]");
+			} catch {
+				rawRules = [];
+			}
+			parsedRules = rawRules.map(parseCalcRule).filter(Boolean);
+			slide._fmdParsedCalcs = parsedRules;
+		}
+		for (const rule of parsedRules) {
+			const ctx = {
+				...instance.state.data,
+				...instance.state.formData,
+				...vars,
+			};
+			if (rule.when) {
+				if (!Boolean(safeEvalExpression(rule.when, ctx))) {
+					continue;
+				}
+			}
+
+			const evalResult = safeEvalExpression(rule.expr, ctx);
+			const rendered =
+				evalResult !== undefined && evalResult !== null
+					? String(evalResult).trim()
+					: "";
+			const numVal = Number(rendered);
+			const isNum = rendered !== "" && !Number.isNaN(numVal);
+			const current = Number(vars[rule.target] || 0);
+
+			if (rule.op === "+=") {
+				vars[rule.target] = current + (isNum ? numVal : 0);
+			} else if (rule.op === "-=") {
+				vars[rule.target] = current - (isNum ? numVal : 0);
+			} else if (rule.op === "*=") {
+				vars[rule.target] = current * (isNum ? numVal : 1);
+			} else if (rule.op === "/=") {
+				vars[rule.target] = isNum && numVal !== 0 ? current / numVal : current;
+			} else if (rule.op === "=") {
+				vars[rule.target] = isNum ? numVal : rendered;
+			}
+		}
+	});
+
+	instance.state.variables = vars;
+	for (const [key, val] of Object.entries(vars)) {
+		const prev = instance.state.formData[key];
+		instance.state.formData[key] = val;
+		if (prev !== val) {
+			instance.reRenderBindElems(key);
+		}
+	}
+
+	// Sync dynamic Payment cards bound to a variable via data-fmd-amount-var
+	instance.container
+		.querySelectorAll(".fmd-payment-card[data-fmd-amount-var]")
+		.forEach((card) => {
+			const varName = card.getAttribute("data-fmd-amount-var");
+			if (!varName || vars[varName] === undefined) {
+				return;
+			}
+			const num = Number(vars[varName]);
+			if (Number.isNaN(num)) {
+				return;
+			}
+			const currency = (
+				card.getAttribute("data-fmd-currency") || "USD"
+			).toUpperCase();
+			const formatted = ZERO_DECIMAL_CURRENCIES.has(currency)
+				? String(Math.round(Math.max(0, num)))
+				: Math.max(0, num).toFixed(2);
+			card.setAttribute("data-fmd-amount", formatted);
+			const sym = card.getAttribute("data-fmd-currency-symbol") || "$";
+			const priceEl = card.querySelector(".fmd-payment-price");
+			if (priceEl) {
+				const periodEl = priceEl.querySelector(".fmd-payment-period");
+				const periodHtml = periodEl ? periodEl.outerHTML : "";
+				priceEl.innerHTML = `${sym}${formatted}${periodHtml}`;
+			}
+			const confirmBtn = card.querySelector(".fmd-payment-confirm-btn");
+			if (confirmBtn && !confirmBtn.disabled && !card.dataset.fmdCheckoutUrl) {
+				confirmBtn.textContent = `Authorize ${sym}${formatted} (Test mode)`;
+			}
+		});
+}
+
+/* ============================================================================
+ * 2. Choice Enhancements (Randomize, Inline Other, Exclusive None, Min/Max)
+ * ========================================================================== */
+
+/**
+ * Re-letter A/B/C key badges inside a choice grid after shuffle or extra options.
+ *
+ * @param {HTMLElement} field
+ */
+function reletterChoiceBadges(field) {
+	const checks = field.querySelectorAll(".fmd-form-check");
+	checks.forEach((check, idx) => {
+		const label = check.querySelector(".fmd-form-check-label");
+		if (!label || check.classList.contains("fmd-form-img-check")) {
+			return;
+		}
+		let badge = label.querySelector(".fmd-choice-key");
+		if (!badge) {
+			badge = document.createElement("span");
+			badge.className = "fmd-choice-key";
+			badge.setAttribute("aria-hidden", "true");
+			label.prepend(badge);
+		}
+		badge.textContent =
+			idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1);
+	});
+}
+
+/**
+ * Initialize choice enhancements: randomize, Other text input,
+ * exclusive None option, and min/max selection limits.
+ *
+ * @param {Object} instance
+ */
+function initChoiceEnhancements(instance) {
+	instance.container
+		.querySelectorAll(
+			'.fmd-form-field[data-fmd-type="radio"], .fmd-form-field[data-fmd-type="checkbox"]',
+		)
+		.forEach((field) => {
+			if (field.dataset.fmdChoiceEnhInit) {
+				return;
+			}
+			const hasRandomize = field.hasAttribute("data-fmd-randomize");
+			const otherLabel = field.getAttribute("data-fmd-other-option");
+			const noneLabel = field.getAttribute("data-fmd-none-option");
+			const minAttr = field.getAttribute("data-fmd-min-selections");
+			const maxAttr = field.getAttribute("data-fmd-max-selections");
+
+			if (!hasRandomize && !otherLabel && !noneLabel && !minAttr && !maxAttr) {
+				return;
+			}
+			field.dataset.fmdChoiceEnhInit = "1";
+
+			const name = field.getAttribute("data-fmd-name");
+			const isMultiple = field.getAttribute("data-fmd-type") === "checkbox";
+			const grid = field.querySelector(".fmd-check-grid");
+			if (!grid) {
+				return;
+			}
+
+			// 2a. Fisher-Yates randomize existing choice cards
+			if (hasRandomize) {
+				const items = Array.from(grid.querySelectorAll(".fmd-form-check"));
+				for (let i = items.length - 1; i > 0; i--) {
+					const j = Math.floor(Math.random() * (i + 1));
+					[items[i], items[j]] = [items[j], items[i]];
+				}
+				items.forEach((el) => grid.appendChild(el));
+			}
+
+			// Helper to create an extra choice card (Other or None)
+			const appendChoiceCard = (idSuffix, value, labelText, extraClass) => {
+				const firstInput = grid.querySelector(".fmd-form-check-input");
+				const baseId = firstInput
+					? firstInput.id.replace(/-\d+$/, "")
+					: `id_${name}`;
+				const isDisabled = firstInput ? firstInput.disabled : false;
+
+				const wrap = document.createElement("div");
+				wrap.className = `fmd-form-check ${extraClass}`;
+
+				const inp = document.createElement("input");
+				inp.name = name;
+				inp.id = `${baseId}-${idSuffix}`;
+				inp.type = isMultiple ? "checkbox" : "radio";
+				inp.className = "fmd-form-str-check-input fmd-form-check-input";
+				inp.value = value;
+				if (isDisabled) {
+					inp.disabled = true;
+				}
+
+				const lbl = document.createElement("label");
+				lbl.className = "fmd-form-check-label";
+				lbl.setAttribute("for", inp.id);
+				lbl.appendChild(document.createTextNode(labelText));
+				lbl.insertAdjacentHTML(
+					"beforeend",
+					'<span class="fmd-form-check-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M441 103c9.4 9.4 9.4 24.6 0 33.9L177 401c-9.4 9.4-24.6 9.4-33.9 0L7 265c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0l119 119L407 103c9.4-9.4 9.4-24.6 0-33.9z"/></svg></span>',
+				);
+
+				wrap.appendChild(inp);
+				wrap.appendChild(lbl);
+				grid.appendChild(wrap);
+				return { wrap, inp, lbl };
+			};
+
+			// 2b. Inline "Other" option with text input
+			let otherInputEl = null;
+			let otherTextEl = null;
+			if (otherLabel) {
+				const { wrap, inp } = appendChoiceCard(
+					"other",
+					"__other__",
+					otherLabel,
+					"fmd-form-check-other",
+				);
+				inp.setAttribute("data-fmd-is-other", "true");
+				otherInputEl = inp;
+
+				const textWrap = document.createElement("div");
+				textWrap.className = "fmd-other-text-wrap fmd-d-none";
+				const textInput = document.createElement("input");
+				textInput.type = "text";
+				textInput.className = "fmd-form-control fmd-other-text-input";
+				textInput.placeholder = "Type your answer...";
+				textInput.setAttribute("aria-label", `${otherLabel} text`);
+				textWrap.appendChild(textInput);
+				wrap.appendChild(textWrap);
+				otherTextEl = textInput;
+
+				const syncOtherValue = () => {
+					const customVal = textInput.value.trim();
+					inp.value = customVal || otherLabel;
+					instance.syncChoiceFieldState(field);
+					if (customVal) {
+						instance.removeFieldErrors(field);
+					}
+					recalculateVariables(instance);
+				};
+
+				textInput.addEventListener("input", syncOtherValue);
+				textInput.addEventListener("click", (e) => e.stopPropagation());
+				textInput.addEventListener("keydown", (e) => {
+					// Stop single-character choice shortcuts while typing in Other,
+					// but allow Escape and Enter to work normally.
+					if (e.key !== "Escape" && e.key !== "Enter") {
+						e.stopPropagation();
+					}
+				});
+
+				field.addEventListener("change", () => {
+					if (inp.checked) {
+						textWrap.classList.remove("fmd-d-none");
+						textInput.focus();
+					} else {
+						textWrap.classList.add("fmd-d-none");
+					}
+					syncOtherValue();
+				});
+			}
+
+			// 2c. Exclusive "None of the above" option
+			let noneInputEl = null;
+			if (noneLabel) {
+				const { inp } = appendChoiceCard(
+					"none",
+					noneLabel,
+					noneLabel,
+					"fmd-form-check-none",
+				);
+				inp.setAttribute("data-fmd-is-none", "true");
+				noneInputEl = inp;
+
+				field.addEventListener("change", (e) => {
+					const target = e.target;
+					if (!target || !target.classList.contains("fmd-form-check-input")) {
+						return;
+					}
+					const allInputs = Array.from(
+						field.querySelectorAll(".fmd-form-check-input"),
+					);
+					if (target === noneInputEl && noneInputEl.checked) {
+						allInputs.forEach((other) => {
+							if (other !== noneInputEl && other.checked) {
+								other.checked = false;
+							}
+						});
+						if (otherTextEl) {
+							const w = otherTextEl.closest(".fmd-other-text-wrap");
+							if (w) {
+								w.classList.add("fmd-d-none");
+							}
+						}
+					} else if (target !== noneInputEl && target.checked && noneInputEl) {
+						noneInputEl.checked = false;
+					}
+					instance.syncChoiceFieldState(field);
+					recalculateVariables(instance);
+				});
+			}
+
+			// 2d. Min / Max selection limits (checkboxes)
+			const minSel = minAttr !== null ? Number(minAttr) : null;
+			const maxSel = maxAttr !== null ? Number(maxAttr) : null;
+			if (isMultiple && (minSel !== null || maxSel !== null)) {
+				let hintText = "";
+				if (minSel !== null && maxSel !== null) {
+					hintText =
+						minSel === maxSel
+							? `Choose exactly ${minSel}`
+							: `Choose between ${minSel} and ${maxSel}`;
+				} else if (minSel !== null) {
+					hintText = `Choose at least ${minSel}`;
+				} else if (maxSel !== null) {
+					hintText = `Choose up to ${maxSel}`;
+				}
+
+				if (hintText) {
+					let formText = field.querySelector(".fmd-form-text");
+					if (!formText) {
+						formText = document.createElement("div");
+						formText.className = "fmd-form-text";
+						const wrapper = field.querySelector(".fmd-check-grid-wrapper");
+						if (wrapper) {
+							field.insertBefore(formText, wrapper);
+						}
+					}
+					formText.textContent = hintText;
+				}
+
+				const enforceMax = () => {
+					if (maxSel === null) {
+						return;
+					}
+					const all = Array.from(
+						field.querySelectorAll(".fmd-form-check-input"),
+					);
+					const checkedCount = all.filter(
+						(i) => i.checked && i !== noneInputEl,
+					).length;
+					all.forEach((i) => {
+						if (i === noneInputEl) {
+							return;
+						}
+						if (!i.checked && checkedCount >= maxSel) {
+							i.disabled = true;
+							i.setAttribute("data-fmd-max-locked", "1");
+						} else if (i.getAttribute("data-fmd-max-locked") === "1") {
+							i.disabled = false;
+							i.removeAttribute("data-fmd-max-locked");
+						}
+					});
+				};
+
+				field.addEventListener("change", enforceMax);
+				enforceMax();
+			}
+
+			// Re-letter A/B/C badges in final visual order
+			reletterChoiceBadges(field);
+
+			// Bind newly added inputs to Formsmd formData listener if needed
+			if (otherInputEl || noneInputEl) {
+				field.addEventListener("change", () => {
+					instance.syncChoiceFieldState(field);
+					recalculateVariables(instance);
+				});
+			}
+		});
+}
+
+/**
+ * Validate choice selection limits (minSelections / maxSelections) and required Other text.
+ *
+ * @param {Object} instance
+ * @param {HTMLFormElement} form
+ * @param {Array.<HTMLElement>} formFieldsWithError
+ * @returns {boolean}
+ */
+function validateChoiceEnhancements(instance, form, formFieldsWithError) {
+	let valid = true;
+	form
+		.querySelectorAll(
+			".fmd-form-field[data-fmd-min-selections], .fmd-form-field[data-fmd-max-selections], .fmd-form-field[data-fmd-other-option]",
+		)
+		.forEach((field) => {
+			if (field.classList.contains("fmd-d-none")) {
+				return;
+			}
+			const name = field.getAttribute("data-fmd-name");
+			const errorId = `${instance.getIdPrefix()}id_${name}-error`;
+			const checked = Array.from(
+				field.querySelectorAll(".fmd-form-check-input:checked"),
+			);
+			const noneChecked = checked.some(
+				(i) => i.getAttribute("data-fmd-is-none") === "true",
+			);
+
+			const minAttr = field.getAttribute("data-fmd-min-selections");
+			const maxAttr = field.getAttribute("data-fmd-max-selections");
+
+			if (
+				!noneChecked &&
+				minAttr !== null &&
+				checked.length > 0 &&
+				checked.length < Number(minAttr)
+			) {
+				valid = false;
+				if (!formFieldsWithError.includes(field)) {
+					formFieldsWithError.push(field);
+				}
+				instance.addFieldError(
+					field,
+					errorId,
+					`Please select at least ${minAttr} options`,
+				);
+			} else if (
+				!noneChecked &&
+				minAttr !== null &&
+				field.hasAttribute("data-fmd-required") &&
+				checked.length < Number(minAttr)
+			) {
+				valid = false;
+				if (!formFieldsWithError.includes(field)) {
+					formFieldsWithError.push(field);
+				}
+				instance.addFieldError(
+					field,
+					errorId,
+					`Please select at least ${minAttr} options`,
+				);
+			}
+
+			if (
+				!noneChecked &&
+				maxAttr !== null &&
+				checked.length > Number(maxAttr)
+			) {
+				valid = false;
+				if (!formFieldsWithError.includes(field)) {
+					formFieldsWithError.push(field);
+				}
+				instance.addFieldError(
+					field,
+					errorId,
+					`Please select at most ${maxAttr} options`,
+				);
+			}
+
+			// Validate that inline "Other" option has non-empty text when checked
+			const otherInput = field.querySelector(
+				'.fmd-form-check-input[data-fmd-is-other="true"]:checked',
+			);
+			if (otherInput) {
+				const otherText = field.querySelector(".fmd-other-text-input");
+				if (otherText && otherText.value.trim() === "") {
+					valid = false;
+					if (!formFieldsWithError.includes(field)) {
+						formFieldsWithError.push(field);
+					}
+					instance.addFieldError(field, errorId, "Please specify your answer");
+					otherText.focus();
+				}
+			}
+		});
+	return valid;
+}
+
+/* ============================================================================
+ * 3. Searchable Phone Country Flag Picker (🇺🇸 ⌄ dropdown)
+ * ========================================================================== */
+
+// Single shared outside-click listener across all phone flag pickers (prevents leaks)
+const activePhonePickers = new Set();
+let phonePickerDocListenerAttached = false;
+
+function handlePhonePickerDocClick(e) {
+	activePhonePickers.forEach((entry) => {
+		if (!entry.wrapper.isConnected) {
+			activePhonePickers.delete(entry);
+			return;
+		}
+		if (!entry.wrapper.contains(e.target)) {
+			entry.close();
+		}
+	});
+}
+
+/**
+ * Upgrade native `.fmd-form-countrycode-select` into a flag + chevron
+ * searchable country dropdown while staying synced with the native <select>.
+ *
+ * @param {Object} instance
+ */
+function initPhoneFlagPickers(instance) {
+	if (!phonePickerDocListenerAttached && typeof document !== "undefined") {
+		document.addEventListener("click", handlePhonePickerDocClick);
+		phonePickerDocListenerAttached = true;
+	}
+
+	instance.container
+		.querySelectorAll("select.fmd-form-countrycode-select")
+		.forEach((select, pickerIdx) => {
+			if (select.closest(".fmd-ui-phone-country")) {
+				return;
+			}
+			const wrapper = document.createElement("div");
+			wrapper.className = "fmd-ui-phone-country";
+			select.parentNode.insertBefore(wrapper, select);
+			wrapper.appendChild(select);
+			select.classList.add("fmd-ui-dropdown-native-hidden");
+			select.setAttribute("tabindex", "-1");
+			select.setAttribute("aria-hidden", "true");
+
+			// Lazily compute options array on first open
+			let cachedOptions = null;
+			const getOptions = () => {
+				if (!cachedOptions) {
+					cachedOptions = Array.from(select.options).map((opt) => {
+						const rawValue = opt.value || "US +1";
+						const code = rawValue.split(" ")[0].trim().toUpperCase() || "US";
+						const meta = placeholdersAndCallingCodes[code] || {};
+						return {
+							rawValue,
+							code,
+							flag: isoToFlag(code),
+							name: getCountryName(code),
+							dial: meta.callingCode || rawValue.split(" ")[1] || "",
+						};
+					});
+				}
+				return cachedOptions;
+			};
+
+			const listId = `${select.id || `fmd_phone_${pickerIdx}`}-listbox`;
+
+			const trigger = document.createElement("button");
+			trigger.type = "button";
+			trigger.className = "fmd-ui-phone-trigger";
+			trigger.setAttribute("aria-haspopup", "listbox");
+			trigger.setAttribute("aria-expanded", "false");
+			trigger.setAttribute("aria-controls", listId);
+			if (select.disabled) {
+				trigger.disabled = true;
+			}
+
+			const flagSpan = document.createElement("span");
+			flagSpan.className = "fmd-ui-phone-flag";
+			trigger.appendChild(flagSpan);
+			trigger.insertAdjacentHTML(
+				"beforeend",
+				'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="fmd-ui-phone-chevron" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>',
+			);
+
+			const panel = document.createElement("div");
+			panel.className = "fmd-ui-phone-panel";
+
+			const search = document.createElement("input");
+			search.type = "text";
+			search.className = "fmd-ui-phone-search";
+			search.placeholder = "Search countries...";
+			search.setAttribute("aria-label", "Search countries");
+			search.setAttribute("aria-controls", listId);
+			search.setAttribute("autocomplete", "off");
+			panel.appendChild(search);
+
+			const list = document.createElement("div");
+			list.className = "fmd-ui-phone-list";
+			list.id = listId;
+			list.setAttribute("role", "listbox");
+			panel.appendChild(list);
+
+			wrapper.appendChild(trigger);
+			wrapper.appendChild(panel);
+
+			let highlightedIndex = -1;
+
+			const syncTrigger = () => {
+				const curRaw = select.value || "US +1";
+				const code = curRaw.split(" ")[0].trim().toUpperCase() || "US";
+				flagSpan.textContent = isoToFlag(code);
+				trigger.setAttribute("aria-label", `Country: ${getCountryName(code)}`);
+			};
+
+			const updateHighlight = () => {
+				const items = list.querySelectorAll(".fmd-ui-phone-option");
+				items.forEach((item, idx) => {
+					const active = idx === highlightedIndex;
+					item.classList.toggle("fmd-is-highlighted", active);
+					if (active) {
+						search.setAttribute("aria-activedescendant", item.id);
+						if (item.scrollIntoView) {
+							item.scrollIntoView({ block: "nearest" });
+						}
+					}
+				});
+			};
+
+			const selectOption = (opt) => {
+				select.value = opt.rawValue;
+				select.dispatchEvent(new Event("input", { bubbles: true }));
+				select.dispatchEvent(new Event("change", { bubbles: true }));
+				syncTrigger();
+				close();
+				trigger.focus();
+			};
+
+			const renderList = (query) => {
+				const options = getOptions();
+				const q = (query || "").trim().toLowerCase();
+				const filtered = q
+					? options.filter(
+							(o) =>
+								o.name.toLowerCase().includes(q) ||
+								o.code.toLowerCase().includes(q) ||
+								o.dial.includes(q),
+						)
+					: options;
+				list.innerHTML = "";
+				highlightedIndex = filtered.length > 0 ? 0 : -1;
+				if (filtered.length === 0) {
+					search.removeAttribute("aria-activedescendant");
+					return;
+				}
+				filtered.forEach((opt, idx) => {
+					const btn = document.createElement("button");
+					btn.type = "button";
+					btn.id = `${listId}-opt-${idx}`;
+					btn.className = "fmd-ui-phone-option";
+					btn.setAttribute("role", "option");
+					const isSelected = opt.rawValue === select.value;
+					btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+					if (isSelected) {
+						btn.classList.add("fmd-is-selected");
+					}
+					if (idx === highlightedIndex) {
+						btn.classList.add("fmd-is-highlighted");
+						search.setAttribute("aria-activedescendant", btn.id);
+					}
+					btn.innerHTML = `<span class="fmd-ui-phone-opt-flag">${opt.flag}</span><span class="fmd-ui-phone-opt-name">${escape$1(opt.name, true)}</span><span class="fmd-ui-phone-opt-dial">${escape$1(opt.dial, true)}</span>`;
+					btn.addEventListener("click", () => selectOption(opt));
+					list.appendChild(btn);
+				});
+			};
+
+			const open = () => {
+				if (trigger.disabled) {
+					return;
+				}
+				// Flip panel upward if near bottom of widget mount or viewport
+				const trigRect = trigger.getBoundingClientRect();
+				const boundEl = trigger.closest(".fmd-widget-mount");
+				const bottomLimit = boundEl
+					? boundEl.getBoundingClientRect().bottom
+					: window.innerHeight;
+				const spaceBelow = bottomLimit - trigRect.bottom;
+				const spaceAbove = boundEl
+					? trigRect.top - boundEl.getBoundingClientRect().top
+					: trigRect.top;
+				panel.classList.toggle(
+					"fmd-panel-flip-up",
+					spaceBelow < 240 && spaceAbove > spaceBelow,
+				);
+				wrapper.classList.add("fmd-is-open");
+				trigger.setAttribute("aria-expanded", "true");
+				search.value = "";
+				renderList("");
+				search.focus();
+			};
+
+			const close = () => {
+				wrapper.classList.remove("fmd-is-open");
+				panel.classList.remove("fmd-panel-flip-up");
+				trigger.setAttribute("aria-expanded", "false");
+			};
+
+			trigger.addEventListener("click", () => {
+				if (wrapper.classList.contains("fmd-is-open")) {
+					close();
+				} else {
+					open();
+				}
+			});
+
+			wrapper.addEventListener("keydown", (e) => {
+				if (e.key === "Escape" && wrapper.classList.contains("fmd-is-open")) {
+					e.preventDefault();
+					e.stopPropagation();
+					close();
+					trigger.focus();
+				}
+			});
+
+			search.addEventListener("input", () => renderList(search.value));
+			search.addEventListener("keydown", (e) => {
+				const items = list.querySelectorAll(".fmd-ui-phone-option");
+				if (e.key === "ArrowDown") {
+					e.preventDefault();
+					e.stopPropagation();
+					if (items.length > 0) {
+						highlightedIndex = (highlightedIndex + 1) % items.length;
+						updateHighlight();
+					}
+				} else if (e.key === "ArrowUp") {
+					e.preventDefault();
+					e.stopPropagation();
+					if (items.length > 0) {
+						highlightedIndex =
+							(highlightedIndex - 1 + items.length) % items.length;
+						updateHighlight();
+					}
+				} else if (e.key === "Enter") {
+					e.preventDefault();
+					e.stopPropagation();
+					if (highlightedIndex >= 0 && items[highlightedIndex]) {
+						items[highlightedIndex].click();
+					}
+				} else if (e.key === "Escape") {
+					e.preventDefault();
+					e.stopPropagation();
+					close();
+					trigger.focus();
+				} else {
+					e.stopPropagation();
+				}
+			});
+
+			const entry = { wrapper, close };
+			activePhonePickers.add(entry);
+			if (typeof instance.registerCleanup === "function") {
+				instance.registerCleanup(() => {
+					activePhonePickers.delete(entry);
+				});
+			}
+
+			select.addEventListener("change", syncTrigger);
+			syncTrigger();
+		});
+}
+
+/* ============================================================================
+ * 4. Time-to-complete estimate on Welcome Screen
+ * ========================================================================== */
+
+/**
+ * Render subtle "⏱ Takes X min" caption under the Start button.
+ *
+ * @param {Object} instance
+ */
+function initTimeEstimates(instance) {
+	const totalQuestions = instance.container.querySelectorAll(
+		".fmd-slide:not(.fmd-end-slide) .fmd-form-field",
+	).length;
+
+	instance.container
+		.querySelectorAll(".fmd-slide[data-fmd-time-estimate]")
+		.forEach((slide) => {
+			if (slide.querySelector(".fmd-time-estimate")) {
+				return;
+			}
+			const raw = slide.getAttribute("data-fmd-time-estimate") || "";
+			let text = raw;
+			if (raw.toLowerCase() === "auto") {
+				if (totalQuestions <= 2) {
+					text = "Takes 30 sec";
+				} else {
+					const mins = Math.max(1, Math.round(totalQuestions * 0.25));
+					text = `Takes ${mins} min`;
+				}
+			}
+			const controls = slide.querySelector(".fmd-next-controls");
+			if (!controls || !text) {
+				return;
+			}
+			const el = document.createElement("div");
+			el.className = "fmd-time-estimate";
+			el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>${text}</span>`;
+			controls.insertAdjacentElement("afterend", el);
+		});
+}
+
+/* ============================================================================
+ * 5. Automatic Drop-off / Partial Submission Capture
+ * ========================================================================== */
+
+/**
+ * Automatically beacon partial form progress on page leave / tab hide
+ * when `options.autoSavePartial` is enabled and at least one field is answered.
+ *
+ * @param {Object} instance
+ */
+function initAutoPartialCapture(instance) {
+	if (!instance.options || !instance.options.autoSavePartial) {
+		return;
+	}
+	if (instance._autoPartialBound) {
+		return;
+	}
+	instance._autoPartialBound = true;
+
+	let lastSentSnapshot = "";
+
+	const sendPartial = () => {
+		const postUrl = instance.state.settings["post-url"];
+		if (!postUrl || !instance._hasUserInput) {
+			return;
+		}
+		const activeSlide = instance.container.querySelector(".fmd-slide-active");
+		if (activeSlide && activeSlide.classList.contains("fmd-end-slide")) {
+			return;
+		}
+		const varKeys = new Set(Object.keys(instance.state.variables || {}));
+		const answeredFields = Object.entries(instance.state.formData).filter(
+			([k, v]) =>
+				!varKeys.has(k) &&
+				!k.endsWith("CountryCode") &&
+				v !== undefined &&
+				v !== null &&
+				v !== "" &&
+				!(Array.isArray(v) && v.length === 0),
+		);
+		if (answeredFields.length === 0) {
+			return;
+		}
+		const entries = Object.entries(instance.state.formData).filter(
+			([, v]) =>
+				v !== undefined &&
+				v !== null &&
+				v !== "" &&
+				!(Array.isArray(v) && v.length === 0),
+		);
+		const snapshot = JSON.stringify(entries);
+		if (snapshot === lastSentSnapshot) {
+			return;
+		}
+		lastSentSnapshot = snapshot;
+
+		const fd = new FormData();
+		for (const [k, v] of entries) {
+			if (Array.isArray(v)) {
+				v.forEach((item) => fd.append(k, String(item)));
+			} else if (typeof v === "object") {
+				fd.append(k, JSON.stringify(v));
+			} else {
+				fd.append(k, String(v));
+			}
+		}
+		fd.append("_partial", "true");
+		fd.append("_end", "");
+		fd.append("_rid", instance.getOrCreateResponseId());
+		fd.append("_submitted", new Date().toUTCString());
+
+		if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+			try {
+				if (navigator.sendBeacon(postUrl, fd) !== false) {
+					return;
+				}
+			} catch {
+				// Fall through to keepalive fetch
+			}
+		}
+		try {
+			fetch(postUrl, {
+				method: "POST",
+				body: fd,
+				keepalive: true,
+			}).catch(() => {});
+		} catch {
+			// Ignore unload errors
+		}
+	};
+
+	instance._sendAutoPartial = sendPartial;
+
+	const onVisibilityChange = () => {
+		if (document.visibilityState === "hidden") {
+			sendPartial();
+		}
+	};
+
+	window.addEventListener("pagehide", sendPartial);
+	document.addEventListener("visibilitychange", onVisibilityChange);
+
+	if (typeof instance.registerCleanup === "function") {
+		instance.registerCleanup(() => {
+			window.removeEventListener("pagehide", sendPartial);
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+			instance._autoPartialBound = false;
+		});
+	}
+}
+
+/* ============================================================================
+ * 6. Form Gating (Close Date, Response Cap, Password Gate)
+ * ========================================================================== */
+
+/**
+ * Check closeAfter / maxResponses / password gates before rendering the form.
+ * Returns `true` if a gate screen was rendered (caller should pause normal render
+ * until `onUnlock` is invoked).
+ *
+ * @param {Object} instance
+ * @param {Function} onUnlock
+ * @returns {boolean}
+ */
+function applyFormGating(instance, onUnlock) {
+	const opts = instance.options || {};
+	if (instance._gateUnlocked) {
+		return false;
+	}
+
+	// Check close date
+	let isClosed = false;
+	let closedReason = "";
+	if (opts.closeAfter) {
+		const closeDate =
+			opts.closeAfter instanceof Date
+				? opts.closeAfter
+				: new Date(opts.closeAfter);
+		if (
+			!Number.isNaN(closeDate.getTime()) &&
+			Date.now() >= closeDate.getTime()
+		) {
+			isClosed = true;
+			closedReason =
+				opts.closedMessage || "This form is no longer accepting responses.";
+		}
+	}
+
+	// Check response limit
+	if (
+		!isClosed &&
+		typeof opts.maxResponses === "number" &&
+		typeof opts.currentResponses === "number" &&
+		opts.currentResponses >= opts.maxResponses
+	) {
+		isClosed = true;
+		closedReason =
+			opts.closedMessage ||
+			"This form has reached its maximum number of responses.";
+	}
+
+	const getBodyHost = () => {
+		if (opts.isFullPage) {
+			return instance.container.querySelector(".fmd-body") || document.body;
+		}
+		let root = instance.container.querySelector(".fmd-root");
+		if (!root) {
+			root = document.createElement("div");
+			root.className = "fmd-root fmd-root-inline";
+			root.innerHTML = '<div class="fmd-body"></div>';
+			instance.container.innerHTML = "";
+			instance.container.appendChild(root);
+		}
+		return root.querySelector(".fmd-body") || root;
+	};
+
+	if (isClosed) {
+		const host = getBodyHost();
+		const title = escape$1(opts.closedTitle || "This form is now closed", true);
+		const safeReason = escape$1(closedReason, true);
+		host.innerHTML = `
+			<div class="fmd-main">
+				<div class="fmd-main-container">
+					<div class="fmd-gate-screen" role="status">
+						<div class="fmd-gate-icon" aria-hidden="true">
+							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+						</div>
+						<h1 class="fmd-gate-title">${title}</h1>
+						<p class="fmd-gate-subtitle">${safeReason}</p>
+					</div>
+				</div>
+			</div>
+		`;
+		return true;
+	}
+
+	if (opts.password) {
+		const host = getBodyHost();
+		const promptTitle = escape$1(
+			opts.passwordPrompt || "This form is password protected",
+			true,
+		);
+		host.innerHTML = `
+			<div class="fmd-main">
+				<div class="fmd-main-container">
+					<form class="fmd-gate-screen fmd-gate-password-form" novalidate>
+						<div class="fmd-gate-icon" aria-hidden="true">
+							<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+						</div>
+						<h1 class="fmd-gate-title">${promptTitle}</h1>
+						<p class="fmd-gate-subtitle">Enter the password to continue.</p>
+						<div class="fmd-gate-input-wrap">
+							<input type="password" class="fmd-form-control fmd-gate-password-input" placeholder="Enter password..." autocomplete="current-password">
+						</div>
+						<div class="fmd-gate-error fmd-d-none" role="alert">Incorrect password. Please try again.</div>
+						<div class="fmd-gate-actions">
+							<button type="submit" class="fmd-btn fmd-btn-accent fmd-gate-submit-btn">Unlock</button>
+						</div>
+					</form>
+				</div>
+			</div>
+		`;
+
+		const gateForm = host.querySelector(".fmd-gate-password-form");
+		const pwInput = host.querySelector(".fmd-gate-password-input");
+		const errEl = host.querySelector(".fmd-gate-error");
+		setTimeout(() => {
+			if (pwInput && pwInput.isConnected) {
+				pwInput.focus();
+			}
+		}, 20);
+
+		gateForm.addEventListener("submit", async (e) => {
+			e.preventDefault();
+			const entered = pwInput.value;
+			let ok = false;
+			if (typeof opts.password === "function") {
+				try {
+					ok = Boolean(await opts.password(entered));
+				} catch {
+					ok = false;
+				}
+			} else {
+				ok = entered === String(opts.password);
+			}
+			if (ok) {
+				instance._gateUnlocked = true;
+				onUnlock();
+			} else {
+				errEl.classList.remove("fmd-d-none");
+				pwInput.focus();
+				pwInput.select();
+			}
+		});
+
+		return true;
+	}
+
+	return false;
+}
+
+exports.isoToFlag = isoToFlag;
+exports.recalculateVariables = recalculateVariables;
+exports.initChoiceEnhancements = initChoiceEnhancements;
+exports.validateChoiceEnhancements = validateChoiceEnhancements;
+exports.initPhoneFlagPickers = initPhoneFlagPickers;
+exports.initTimeEstimates = initTimeEstimates;
+exports.initAutoPartialCapture = initAutoPartialCapture;
+exports.applyFormGating = applyFormGating;
