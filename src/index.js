@@ -8,8 +8,9 @@
 "use strict";
 
 const { translate, Composer } = require("./composer");
-const { Formsmd } = require("./main");
+const { Formsmd, FormsmdWidget } = require("./main");
 
 exports.translate = translate;
 exports.Composer = Composer;
 exports.Formsmd = Formsmd;
+exports.FormsmdWidget = FormsmdWidget;

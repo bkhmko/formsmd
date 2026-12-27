@@ -8,7 +8,31 @@
 "use strict";
 
 const { parseDataBlocks } = require("./data-blocks-parse");
-const { isNumeric } = require("./helpers");
+const {
+	initExtendedFields,
+	onExtendedSlideActive,
+	stopExtendedMediaStreams,
+	validateExtendedFields,
+} = require("./extended-fields-runtime");
+const {
+	recalculateVariables,
+	initChoiceEnhancements,
+	validateChoiceEnhancements,
+	initPhoneFlagPickers,
+	initTimeEstimates,
+	initAutoPartialCapture,
+	applyFormGating,
+} = require("./form-features");
+const { createFormsmdWidgetAPI } = require("./widget");
+const {
+	escape$1,
+	isNumeric,
+	isSafeUrl,
+	renderNunjucksTemplate,
+	safeEvalExpression,
+	sanitizeHtml,
+	stripDangerousTemplateTags,
+} = require("./helpers");
 const { renderer } = require("./marked-renderer");
 const { getDefaultSettings, parseSettings } = require("./settings-parse");
 const { parseSpreadsheetData } = require("./spreadsheet-data-parse");
@@ -20,7 +44,25 @@ const {
 } = require("./templates-create");
 const { getTranslation } = require("./translations");
 const createDOMPurify = require("dompurify");
-const hljs = require("highlight.js/lib/common");
+const hljs = require("highlight.js/lib/core");
+hljs.registerLanguage(
+	"javascript",
+	require("highlight.js/lib/languages/javascript"),
+);
+hljs.registerLanguage(
+	"typescript",
+	require("highlight.js/lib/languages/typescript"),
+);
+hljs.registerLanguage("json", require("highlight.js/lib/languages/json"));
+hljs.registerLanguage("xml", require("highlight.js/lib/languages/xml"));
+hljs.registerLanguage("css", require("highlight.js/lib/languages/css"));
+hljs.registerLanguage("bash", require("highlight.js/lib/languages/bash"));
+hljs.registerLanguage("python", require("highlight.js/lib/languages/python"));
+hljs.registerLanguage("sql", require("highlight.js/lib/languages/sql"));
+hljs.registerLanguage(
+	"markdown",
+	require("highlight.js/lib/languages/markdown"),
+);
 const { marked } = require("marked");
 var nunjucks = require("nunjucks");
 
@@ -53,15 +95,15 @@ class Formsmd {
 		slideControls: "",
 		startSlide: 0,
 		themeDark: {
-			accent: "rgb(138, 180, 248)",
+			accent: "rgb(243, 243, 243)",
 			accentForeground: "rgb(0, 0, 0)",
 			backgroundColor: "rgb(20, 20, 20)",
 			color: "rgb(240, 240, 240)",
 		},
 		themeLight: {
-			accent: "rgb(30, 55, 153)",
+			accent: "rgb(0, 0, 0)",
 			accentForeground: "rgb(255, 255, 255)",
-			backgroundColor: "rgb(255, 255, 255)",
+			backgroundColor: "rgb(243, 243, 243)",
 			color: "rgb(0, 0, 0)",
 		},
 	};
@@ -273,6 +315,40 @@ class Formsmd {
 				typeof options.saveState === "boolean"
 			) {
 				this.options.saveState = options.saveState;
+			}
+			// Optional interactive features (assigned only when provided)
+			if (
+				options.variables !== undefined &&
+				typeof options.variables === "object"
+			) {
+				this.options.variables = { ...options.variables };
+			}
+			if (
+				options.autoSavePartial !== undefined &&
+				typeof options.autoSavePartial === "boolean"
+			) {
+				this.options.autoSavePartial = options.autoSavePartial;
+			}
+			if (options.closeAfter !== undefined) {
+				this.options.closeAfter = options.closeAfter;
+			}
+			if (typeof options.maxResponses === "number") {
+				this.options.maxResponses = options.maxResponses;
+			}
+			if (typeof options.currentResponses === "number") {
+				this.options.currentResponses = options.currentResponses;
+			}
+			if (typeof options.closedTitle === "string") {
+				this.options.closedTitle = options.closedTitle;
+			}
+			if (typeof options.closedMessage === "string") {
+				this.options.closedMessage = options.closedMessage;
+			}
+			if (options.password !== undefined) {
+				this.options.password = options.password;
+			}
+			if (typeof options.passwordPrompt === "string") {
+				this.options.passwordPrompt = options.passwordPrompt;
 			}
 			// Send files as base64
 			if (
@@ -639,13 +715,11 @@ class Formsmd {
 		const instance = this;
 
 		// Re-render the bind <div> elements
-		instance.container
-			.querySelectorAll(`div[data-fmd-bind-${name}]`)
-			.forEach((div) => {
-				const template =
-					instance.state.bindDivTemplates[
-						div.getAttribute("data-fmd-bind-template-ref")
-					];
+		const bindDivs = instance.container.querySelectorAll(
+			`div[data-fmd-bind-${name}]`,
+		);
+		if (bindDivs.length > 0) {
+			if (!instance._markedConfigured) {
 				marked.use({
 					renderer: renderer,
 					markedSettings: {
@@ -655,15 +729,29 @@ class Formsmd {
 						"localization": instance.state.settings.localization,
 					},
 				});
+				instance._markedConfigured = true;
+			}
+			bindDivs.forEach((div) => {
+				const rawTemplate =
+					instance.state.bindDivTemplates[
+						div.getAttribute("data-fmd-bind-template-ref")
+					];
+				const safeTpl = instance.options.sanitize
+					? stripDangerousTemplateTags(rawTemplate)
+					: rawTemplate;
 				let parsedTemplate = marked.parse(
-					nunjucks.renderString(template, {
-						...instance.state.data,
-						...instance.state.formData,
-					}),
+					renderNunjucksTemplate(
+						nunjucks,
+						safeTpl,
+						{
+							...instance.state.data,
+							...instance.state.formData,
+						},
+						false,
+					),
 				);
 				if (instance.options.sanitize) {
-					const DOMPurify = createDOMPurify(window);
-					parsedTemplate = DOMPurify.sanitize(parsedTemplate);
+					parsedTemplate = sanitizeHtml(parsedTemplate, createDOMPurify);
 				}
 				div.innerHTML = parsedTemplate;
 
@@ -675,6 +763,7 @@ class Formsmd {
 				// Add event listeners again
 				instance.addEventListeners(div, false);
 			});
+		}
 
 		// Re-render the bind <span> elements
 		instance.container
@@ -1309,6 +1398,71 @@ class Formsmd {
 		}
 		instance.removeFieldErrors(e.target.closest(".fmd-form-field"));
 		instance.reRenderBindElems(name);
+		if (e.isTrusted !== false) {
+			instance.maybeAutoAdvanceChoice(e.target);
+		}
+	};
+
+	/**
+	 * Trigger selection blink and auto-advance on single-question
+	 * radio choice slides.
+	 *
+	 * @param {HTMLInputElement} inputElem
+	 */
+	maybeAutoAdvanceChoice = (inputElem) => {
+		const instance = this;
+
+		if (
+			!inputElem ||
+			inputElem.getAttribute("type") !== "radio" ||
+			!inputElem.checked
+		) {
+			return;
+		}
+
+		const label = inputElem.nextElementSibling;
+		if (label && label.tagName === "LABEL") {
+			label.classList.remove("fmd-choice-selected-blink");
+			void label.offsetWidth;
+			label.classList.add("fmd-choice-selected-blink");
+		}
+
+		if (instance.state.settings.page !== "form-slides") {
+			return;
+		}
+
+		if (inputElem.getAttribute("data-fmd-is-other") === "true") {
+			return;
+		}
+
+		const slide = inputElem.closest(".fmd-slide-active");
+		if (!slide || slide.classList.contains("fmd-end-slide")) {
+			return;
+		}
+
+		// Only auto-advance when this choice is the sole visible field on the slide
+		const visibleFields = Array.from(
+			slide.querySelectorAll(".fmd-form-field"),
+		).filter((field) => !field.classList.contains("fmd-d-none"));
+		if (visibleFields.length !== 1) {
+			return;
+		}
+
+		const ctaBtn =
+			slide.querySelector(".fmd-submit-btn") ||
+			slide.querySelector(".fmd-next-btn");
+		if (!ctaBtn || ctaBtn.classList.contains("fmd-btn-processing")) {
+			return;
+		}
+
+		setTimeout(function () {
+			if (
+				slide.classList.contains("fmd-slide-active") &&
+				!ctaBtn.classList.contains("fmd-btn-processing")
+			) {
+				ctaBtn.click();
+			}
+		}, 380);
 	};
 
 	/**
@@ -1331,6 +1485,9 @@ class Formsmd {
 		}
 		instance.removeFieldErrors(e.target.closest(".fmd-form-field"));
 		instance.reRenderBindElems(name);
+		if (e.isTrusted !== false) {
+			instance.maybeAutoAdvanceChoice(e.target);
+		}
 	};
 
 	/**
@@ -1395,16 +1552,36 @@ class Formsmd {
 			) {
 				e.target.value = "";
 				fileValid = false;
+				const formField = e.target.closest(".fmd-form-field");
+				if (formField) {
+					const fieldName = formField.getAttribute("data-fmd-name") || "file";
+					instance.addFieldError(
+						formField,
+						`${instance.getIdPrefix()}id_${fieldName}-error`,
+						"Please select an image file",
+					);
+				}
 			}
 
 			if (fileValid) {
+				if (fileExistsSection._objectUrl) {
+					try {
+						URL.revokeObjectURL(fileExistsSection._objectUrl);
+					} catch {
+						// Ignore
+					}
+					fileExistsSection._objectUrl = null;
+				}
+				const safeFileName = escape$1(file.name, true);
 				if (imageFileTypes.includes(file.type)) {
+					const objUrl = URL.createObjectURL(file);
+					fileExistsSection._objectUrl = objUrl;
 					fileExistsSection.innerHTML = [
 						`<span class="fmd-form-file-img-container">`,
-						`	<img src="${URL.createObjectURL(file)}" alt="${file.name}">`,
+						`	<img src="${objUrl}" alt="${safeFileName}">`,
 						`</span>`,
 						`<span class="fmd-d-block fmd-mt-3">`,
-						`	<strong class="fmd-text-accent">${file.name}</strong>`,
+						`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
 						`</span>\n`,
 					].join("\n");
 				} else {
@@ -1413,7 +1590,7 @@ class Formsmd {
 						`	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" class="fmd-icon" aria-hidden="true" focusable="false"><path d="M352 448l0-256-112 0c-26.5 0-48-21.5-48-48l0-112L64 32C46.3 32 32 46.3 32 64l0 384c0 17.7 14.3 32 32 32l256 0c17.7 0 32-14.3 32-32zm-.5-288c-.7-2.8-2.1-5.4-4.2-7.4L231.4 36.7c-2.1-2.1-4.6-3.5-7.4-4.2L224 144c0 8.8 7.2 16 16 16l111.5 0zM0 64C0 28.7 28.7 0 64 0L220.1 0c12.7 0 24.9 5.1 33.9 14.1L369.9 129.9c9 9 14.1 21.2 14.1 33.9L384 448c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 64z"/></svg>`,
 						`</span>`,
 						`<span class="fmd-d-block fmd-mt-3">`,
-						`	<strong class="fmd-text-accent">${file.name}</strong>`,
+						`	<strong class="fmd-text-accent">${safeFileName}</strong>`,
 						`</span>\n`,
 					].join("\n");
 				}
@@ -1668,7 +1845,16 @@ class Formsmd {
 						errorTranslationKey = "time-input-error";
 					}
 
-					if (value !== "" && !value.match(pattern)) {
+					const tfDateWrap = formField.querySelector(".fmd-ui-date");
+					const hasInvalidSegmentedDate =
+						type === "date" &&
+						tfDateWrap &&
+						tfDateWrap.dataset.fmdDateInvalid === "true";
+
+					if (
+						hasInvalidSegmentedDate ||
+						(value !== "" && !value.match(pattern))
+					) {
 						isFormValid = false;
 						formFieldsWithError.push(formField);
 
@@ -1682,7 +1868,7 @@ class Formsmd {
 
 						// Add WAI-ARIA tags to the input
 						formField
-							.querySelectorAll(".fmd-form-datetime-input")
+							.querySelectorAll(".fmd-form-datetime-input, .fmd-ui-date-part")
 							.forEach((input) => {
 								input.setAttribute("aria-invalid", "true");
 								input.setAttribute("aria-describedby", errorId);
@@ -1721,13 +1907,68 @@ class Formsmd {
 				}
 			});
 
+		// Validate native HTML5 controls with inline error badges when novalidate is active
+		if (form.hasAttribute("novalidate")) {
+			form.querySelectorAll(".fmd-form-field").forEach((formField) => {
+				if (
+					formField.classList.contains("fmd-d-none") ||
+					formFieldsWithError.includes(formField)
+				) {
+					return;
+				}
+				const controls = formField.querySelectorAll(
+					"input.fmd-form-control, textarea.fmd-form-control, select.fmd-form-select",
+				);
+				for (const control of controls) {
+					if (control.disabled) {
+						continue;
+					}
+					if (
+						typeof control.checkValidity === "function" &&
+						!control.checkValidity()
+					) {
+						isFormValid = false;
+						formFieldsWithError.push(formField);
+						const name = control.getAttribute("name") || "field";
+						const errorId = `${instance.getIdPrefix()}id_${name}-error`;
+						const message =
+							control.validity && control.validity.valueMissing
+								? "Please fill this in"
+								: control.validationMessage || "Please fill this in";
+						instance.addFieldError(formField, errorId, message);
+						control.setAttribute("aria-invalid", "true");
+						control.setAttribute("aria-describedby", errorId);
+						break;
+					}
+				}
+			});
+		}
+
+		// Validate extended form fields (matrix, signature, media, payment, scheduling, google-drive)
+		if (!validateExtendedFields(instance, form, formFieldsWithError)) {
+			isFormValid = false;
+		}
+		// Validate choice min/max selection limits
+		if (!validateChoiceEnhancements(instance, form, formFieldsWithError)) {
+			isFormValid = false;
+		}
+
 		// Focus on the first form field with error
 		if (formFieldsWithError.length > 0) {
-			const inputToFocus = formFieldsWithError[0].querySelector(
-				".fmd-form-str-check-input, .fmd-form-num-check-input, .fmd-form-datetime-input, .fmd-form-file-input",
-			);
+			const inputToFocus =
+				formFieldsWithError[0].querySelector(".fmd-ui-dropdown-trigger") ||
+				formFieldsWithError[0].querySelector(".fmd-ui-date-month") ||
+				formFieldsWithError[0].querySelector(
+					"input.fmd-form-control, textarea.fmd-form-control, select.fmd-form-select, .fmd-form-str-check-input, .fmd-form-num-check-input, .fmd-form-datetime-input, .fmd-form-file-input",
+				);
 			if (inputToFocus) {
 				inputToFocus.focus();
+			}
+			const ctaBtn = form.querySelector(".fmd-submit-btn");
+			if (ctaBtn) {
+				ctaBtn.classList.remove("fmd-shake");
+				void ctaBtn.offsetWidth;
+				ctaBtn.classList.add("fmd-shake");
 			}
 		}
 
@@ -1941,6 +2182,11 @@ class Formsmd {
 		for (const [key, value] of Object.entries(instance.state.formData)) {
 			if (instance.state.fieldTypes[key] === "datetime-local") {
 				formData.append(key, `${value}${timezoneOffset}`);
+			} else if (instance.state.fieldTypes[key] === "media") {
+				// Media blobs are appended in processFiles()
+				continue;
+			} else if (value !== null && typeof value === "object") {
+				formData.append(key, JSON.stringify(value));
 			} else {
 				formData.append(key, value);
 			}
@@ -1977,6 +2223,29 @@ class Formsmd {
 						}
 					} else {
 						formData.append(name, file);
+					}
+					_fileFields.push(name);
+				}
+			}
+
+			// Append recorded video/audio answers
+			if (instance._mediaBlobs) {
+				for (const [name, media] of Object.entries(instance._mediaBlobs)) {
+					if (!media || !media.blob) {
+						continue;
+					}
+					if (instance.options.sendFilesAsBase64) {
+						try {
+							const base64String = await instance.fileToBase64(media.blob);
+							formData.append(name, base64String);
+							formData.append(`${name}Filename`, media.filename);
+							formData.append(`${name}Type`, media.blob.type || "video/webm");
+						} catch (error) {
+							console.error(`Error converting media to base64: ${error}`);
+							formData.append(name, media.blob, media.filename);
+						}
+					} else {
+						formData.append(name, media.blob, media.filename);
 					}
 					_fileFields.push(name);
 				}
@@ -2083,16 +2352,14 @@ class Formsmd {
 				break;
 			}
 
-			// Use Nunjucks to check jump condition
-			nunjucks.configure({ autoescape: false });
-			const jumpCondition = nunjucks.renderString(
-				`{% if ${slide.getAttribute("data-fmd-jump")} %}true{% endif %}`,
-				{
+			// Evaluate jump condition safely (no template code execution)
+			const jumpCondition = Boolean(
+				safeEvalExpression(slide.getAttribute("data-fmd-jump"), {
 					...instance.state.data,
 					...instance.state.formData,
-				},
+				}),
 			);
-			if (jumpCondition === "true") {
+			if (jumpCondition) {
 				prevSlide = slide;
 				prevSlideIndex = i;
 				break;
@@ -2115,6 +2382,9 @@ class Formsmd {
 	getNextSlide = () => {
 		const instance = this;
 
+		// Ensure computed variables & scores are fresh before evaluating jump/ending conditions
+		recalculateVariables(instance);
+
 		const currentIndex = instance.state.slideData.currentIndex;
 		const slides = instance.container.querySelectorAll(".fmd-slide");
 		let nextSlide = slides[currentIndex];
@@ -2131,16 +2401,14 @@ class Formsmd {
 				break;
 			}
 
-			// Use Nunjucks to check jump condition
-			nunjucks.configure({ autoescape: false });
-			const jumpCondition = nunjucks.renderString(
-				`{% if ${slide.getAttribute("data-fmd-jump")} %}true{% endif %}`,
-				{
+			// Evaluate jump condition safely (no template code execution)
+			const jumpCondition = Boolean(
+				safeEvalExpression(slide.getAttribute("data-fmd-jump"), {
 					...instance.state.data,
 					...instance.state.formData,
-				},
+				}),
 			);
-			if (jumpCondition === "true") {
+			if (jumpCondition) {
 				nextSlide = slide;
 				nextSlideIndex = i;
 				break;
@@ -2196,6 +2464,26 @@ class Formsmd {
 		// Update state
 		instance.state.slideData.currentIndex = index;
 
+		// Sync active slide media layout onto .fmd-root (for split/float/wallpaper media layouts)
+		const rootElem = instance.container.querySelector(".fmd-root");
+		if (rootElem) {
+			const mediaLayout = slide.getAttribute("data-fmd-media-layout");
+			if (mediaLayout) {
+				rootElem.setAttribute("data-fmd-active-media-layout", mediaLayout);
+			} else {
+				rootElem.removeAttribute("data-fmd-active-media-layout");
+			}
+		}
+
+		// Recalculate variables on slide entry & capture partial progress when enabled
+		recalculateVariables(instance);
+		if (!fromInit && typeof instance._sendAutoPartial === "function") {
+			instance._sendAutoPartial();
+		}
+
+		// Notify extended fields (e.g., AI Follow-up dynamic prompt)
+		onExtendedSlideActive(instance, slide);
+
 		// Handle page progress (if applicable)
 		const pageProgress = instance.container.querySelector(".fmd-page-progress");
 		let slidePageProgress;
@@ -2205,6 +2493,11 @@ class Formsmd {
 			slidePageProgress = "0%";
 		} else if (slide.classList.contains("fmd-end-slide")) {
 			slidePageProgress = "100%";
+		} else {
+			const allSlides = instance.container.querySelectorAll(".fmd-slide");
+			if (allSlides && allSlides.length > 1) {
+				slidePageProgress = `${Math.round((index / (allSlides.length - 1)) * 100)}%`;
+			}
 		}
 		if (
 			pageProgress &&
@@ -2219,10 +2512,18 @@ class Formsmd {
 			);
 			pageProgress.setAttribute("aria-valuemin", "0");
 			pageProgress.setAttribute("aria-valuemax", "100");
-			pageProgress.setAttribute(
-				"aria-valuenow",
-				slidePageProgress.replace("%", ""),
+			let ariaPct = slidePageProgress.replace("%", "");
+			const calcFracMatch = slidePageProgress.match(
+				/calc\(\s*100%\s*\*\s*\(\s*(\d+)\s*\/\s*(\d+)\s*\)\s*\)/,
 			);
+			if (calcFracMatch && Number(calcFracMatch[2]) > 0) {
+				ariaPct = String(
+					Math.round(
+						(Number(calcFracMatch[1]) / Number(calcFracMatch[2])) * 100,
+					),
+				);
+			}
+			pageProgress.setAttribute("aria-valuenow", ariaPct);
 			pageProgress
 				.querySelector(".fmd-progress-bar")
 				.setAttribute("style", `width: ${slidePageProgress}`);
@@ -2232,9 +2533,17 @@ class Formsmd {
 		setTimeout(function () {
 			// Scroll
 			if (instance.options.isFullPage) {
-				window.scroll({ top: 0 });
+				if (typeof window.scroll === "function") {
+					window.scroll({ top: 0 });
+				}
 			} else {
-				instance.container.scroll({ top: 0 });
+				if (typeof instance.container.scroll === "function") {
+					instance.container.scroll({ top: 0 });
+				}
+				const mainScrollEl = instance.container.querySelector(".fmd-main");
+				if (mainScrollEl && typeof mainScrollEl.scrollTop === "number") {
+					mainScrollEl.scrollTop = 0;
+				}
 
 				// Scroll into view if no part of the container is within the viewport
 				const rect = instance.container.getBoundingClientRect();
@@ -2271,17 +2580,35 @@ class Formsmd {
 				}
 			}
 
-			// Autofocus (if applicable)
+			// Autofocus (if applicable) — only text/number/date inputs so choice cards stay clean
 			if (!fromInit || (fromInit && instance.options.isFullPage)) {
+				const resolveFocusTarget = (el) => {
+					if (!el) {
+						return null;
+					}
+					const dropdown = el.closest(".fmd-ui-dropdown");
+					if (dropdown) {
+						return dropdown.querySelector(".fmd-ui-dropdown-trigger");
+					}
+					const tfDate = el.closest(".fmd-ui-date");
+					if (tfDate) {
+						return tfDate.querySelector(".fmd-ui-date-month");
+					}
+					return el;
+				};
 				if (instance.state.settings.autofocus === "all-slides") {
-					const elemToAutofocus = slide.querySelector(
-						"input.fmd-form-str-input, textarea.fmd-form-str-input, input.fmd-form-num-input, select.fmd-form-str-select, input.fmd-form-str-check-input, input.fmd-form-num-check-input, input.fmd-form-datetime-input, input.fmd-form-file-input",
+					const elemToAutofocus = resolveFocusTarget(
+						slide.querySelector(
+							"input.fmd-form-str-input, textarea.fmd-form-str-input, input.fmd-form-num-input, input.fmd-form-datetime-input",
+						),
 					);
 					if (elemToAutofocus) {
 						elemToAutofocus.focus();
 					}
 				} else {
-					const elemToAutofocus = slide.querySelector("[data-fmd-autofocus]");
+					const elemToAutofocus = resolveFocusTarget(
+						slide.querySelector("[data-fmd-autofocus]"),
+					);
 					if (elemToAutofocus) {
 						elemToAutofocus.focus();
 					}
@@ -2294,12 +2621,30 @@ class Formsmd {
 				.forEach((textarea) => {
 					instance.setTextareaHeight(textarea);
 				});
-		}, instance.getSlideTransitionDuration() * 2);
+		}, instance.getSlideTransitionDuration());
 	};
 
 	/**
-	 * Fade out active slide and fade in next slide. The timeouts make sure that
-	 * the animations work properly.
+	 * Close any open custom dropdown menus.
+	 */
+	closeAllDropdowns = () => {
+		const instance = this;
+		if (!instance.container || !instance.container.querySelectorAll) {
+			return;
+		}
+		instance.container
+			.querySelectorAll(".fmd-ui-dropdown.fmd-is-open")
+			.forEach((dropdown) => {
+				dropdown.classList.remove("fmd-is-open");
+				const trigger = dropdown.querySelector(".fmd-ui-dropdown-trigger");
+				if (trigger) {
+					trigger.setAttribute("aria-expanded", "false");
+				}
+			});
+	};
+
+	/**
+	 * Simultaneous cross-slide transition to the next slide.
 	 *
 	 * @param {HTMLElement} activeSlide
 	 * @param {HTMLElement} nextSlide
@@ -2307,26 +2652,24 @@ class Formsmd {
 	fadeInNextSlide = (activeSlide, nextSlide) => {
 		const instance = this;
 
+		const duration = instance.getSlideTransitionDuration();
 		const rootElem = instance.container.querySelector(".fmd-root");
 		rootElem.classList.add("fmd-during-slide-transition");
-		activeSlide.classList.add("fmd-fade-out-to-top");
+		instance.closeAllDropdowns();
+
+		activeSlide.classList.remove("fmd-slide-active");
+		activeSlide.classList.add("fmd-slide-exiting", "fmd-fade-out-to-top");
+		nextSlide.classList.add("fmd-slide-active", "fmd-fade-in-from-bottom");
+
 		setTimeout(function () {
-			activeSlide.classList.remove("fmd-slide-active");
-			nextSlide.classList.add("fmd-fade-in-from-bottom");
-			nextSlide.classList.add("fmd-slide-active");
-			setTimeout(function () {
-				nextSlide.classList.remove("fmd-fade-in-from-bottom");
-				activeSlide.classList.remove("fmd-fade-out-to-top");
-				setTimeout(function () {
-					rootElem.classList.remove("fmd-during-slide-transition");
-				}, instance.getSlideTransitionDuration());
-			}, instance.getSlideTransitionDuration());
-		}, instance.getSlideTransitionDuration());
+			activeSlide.classList.remove("fmd-slide-exiting", "fmd-fade-out-to-top");
+			nextSlide.classList.remove("fmd-fade-in-from-bottom");
+			rootElem.classList.remove("fmd-during-slide-transition");
+		}, duration);
 	};
 
 	/**
-	 * Fade out active slide and fade in previous slide. The timeouts make sure
-	 * that the animations work properly.
+	 * Simultaneous cross-slide transition to the previous slide.
 	 *
 	 * @param {HTMLElement} activeSlide
 	 * @param {HTMLElement} prevSlide
@@ -2334,21 +2677,23 @@ class Formsmd {
 	fadeInPrevSlide = (activeSlide, prevSlide) => {
 		const instance = this;
 
+		const duration = instance.getSlideTransitionDuration();
 		const rootElem = instance.container.querySelector(".fmd-root");
 		rootElem.classList.add("fmd-during-slide-transition");
-		activeSlide.classList.add("fmd-fade-out-to-bottom");
+		instance.closeAllDropdowns();
+
+		activeSlide.classList.remove("fmd-slide-active");
+		activeSlide.classList.add("fmd-slide-exiting", "fmd-fade-out-to-bottom");
+		prevSlide.classList.add("fmd-slide-active", "fmd-fade-in-from-top");
+
 		setTimeout(function () {
-			activeSlide.classList.remove("fmd-slide-active");
-			prevSlide.classList.add("fmd-fade-in-from-top");
-			prevSlide.classList.add("fmd-slide-active");
-			setTimeout(function () {
-				prevSlide.classList.remove("fmd-fade-in-from-top");
-				activeSlide.classList.remove("fmd-fade-out-to-bottom");
-				setTimeout(function () {
-					rootElem.classList.remove("fmd-during-slide-transition");
-				}, instance.getSlideTransitionDuration());
-			}, instance.getSlideTransitionDuration());
-		}, instance.getSlideTransitionDuration());
+			activeSlide.classList.remove(
+				"fmd-slide-exiting",
+				"fmd-fade-out-to-bottom",
+			);
+			prevSlide.classList.remove("fmd-fade-in-from-top");
+			rootElem.classList.remove("fmd-during-slide-transition");
+		}, duration);
 	};
 
 	/**
@@ -2494,7 +2839,7 @@ class Formsmd {
 						instance.removeSavedFormData();
 						const redirect =
 							nextSlideAndIndex.slide.getAttribute("data-fmd-redirect");
-						if (redirect) {
+						if (redirect && isSafeUrl(redirect)) {
 							window.location.href = redirect;
 							return;
 						}
@@ -2541,7 +2886,7 @@ class Formsmd {
 					if (nextSlideAndIndex.slide.classList.contains("fmd-end-slide")) {
 						instance.onCompletion(promiseResult.json);
 					}
-				}, instance.getSlideTransitionDuration() * 3);
+				}, instance.getSlideTransitionDuration());
 			});
 	};
 
@@ -2616,7 +2961,7 @@ class Formsmd {
 		// Timeout makes sure that the slide animation has completed
 		setTimeout(function () {
 			rootElem.removeEventListener("click", instance.disableAllClicks, true);
-		}, instance.getSlideTransitionDuration() * 3);
+		}, instance.getSlideTransitionDuration());
 	};
 
 	/**
@@ -2752,6 +3097,9 @@ class Formsmd {
 					}
 				});
 			});
+
+			// Keyboard and wheel slide navigation
+			instance.addInteractionListeners();
 		}
 
 		// Copy buttons
@@ -2813,6 +3161,966 @@ class Formsmd {
 		container.querySelectorAll(".fmd-form-file-reset-btn").forEach((btn) => {
 			btn.addEventListener("click", instance.fileInputResetBtnOnClick);
 		});
+	};
+
+	/**
+	 * Sync a choice field's checked inputs into state.formData, localStorage, and live bindings.
+	 *
+	 * @param {HTMLElement} field
+	 */
+	syncChoiceFieldState = (field) => {
+		const instance = this;
+		const name = field.getAttribute("data-fmd-name");
+		if (!name) {
+			return;
+		}
+		const isMultiple = field.getAttribute("data-fmd-type") === "checkbox";
+		const checked = Array.from(
+			field.querySelectorAll(".fmd-form-check-input:checked"),
+		).map((i) => i.value);
+		const val = isMultiple ? checked : checked[0] || "";
+		instance.state.formData[name] = val;
+		instance.state.fieldTypes[name] = isMultiple ? "checkbox" : "radio";
+		if (instance.options.saveState) {
+			instance.saveFieldValue(name, val);
+		}
+		instance.removeFieldErrors(field);
+		instance.reRenderBindElems(name);
+	};
+
+	/**
+	 * Enhance rendered DOM with interactive UI details:
+	 * question numbers, letter key badges (A, B, C...), Enter hints,
+	 * thin footer chevrons, novalidate inline errors, and searchable dropdowns.
+	 */
+	enhanceInteractiveUI = () => {
+		const instance = this;
+		const rootElem = instance.container.querySelector(".fmd-root");
+		if (!rootElem) {
+			return;
+		}
+
+		// 1. Enable inline error badges instead of browser popups
+		instance.container.querySelectorAll("form.fmd-slide").forEach((form) => {
+			form.setAttribute("novalidate", "");
+		});
+
+		// 2. Number question slides with left-anchored pill counter
+		let questionNumber = 0;
+		instance.container
+			.querySelectorAll(".fmd-slide:not(.fmd-end-slide)")
+			.forEach((slide) => {
+				if (slide.querySelector(".fmd-question-counter")) {
+					return;
+				}
+				const hasFormField = Boolean(slide.querySelector(".fmd-form-field"));
+				if (!hasFormField) {
+					return;
+				}
+				questionNumber += 1;
+				const grid = slide.querySelector(".fmd-grid");
+				if (!grid) {
+					return;
+				}
+				const firstHeading = grid.querySelector(
+					":scope > h1, :scope > h2, :scope > h3",
+				);
+				const firstQuestion = slide.querySelector(".fmd-form-question");
+				const anchor = firstHeading || firstQuestion;
+				if (anchor) {
+					anchor.classList.add("fmd-question-anchor");
+					const badge = document.createElement("span");
+					badge.className = "fmd-question-counter";
+					badge.setAttribute("aria-hidden", "true");
+					badge.textContent = String(questionNumber);
+					anchor.prepend(badge);
+				}
+			});
+
+		// 3. Add letter key badges (A, B, C...) to choice & picture-choice options
+		instance.container.querySelectorAll(".fmd-check-grid").forEach((grid) => {
+			const checks = grid.querySelectorAll(".fmd-form-check");
+			checks.forEach((check, idx) => {
+				const input = check.querySelector(".fmd-form-check-input");
+				const label = check.querySelector(".fmd-form-check-label");
+				if (!input || !label) {
+					return;
+				}
+				if (idx < 26) {
+					const letter = String.fromCharCode(65 + idx);
+					input.setAttribute("data-fmd-key", letter.toLowerCase());
+					if (
+						!check.classList.contains("fmd-form-img-check") &&
+						!label.querySelector(".fmd-choice-key")
+					) {
+						const badge = document.createElement("span");
+						badge.className = "fmd-choice-key";
+						badge.setAttribute("aria-hidden", "true");
+						badge.textContent = letter;
+						label.prepend(badge);
+					}
+				}
+			});
+		});
+
+		// 4. Add subtle "press Enter ↵" hints next to slide CTA buttons
+		instance.container
+			.querySelectorAll(".fmd-slide:not(.fmd-end-slide) .fmd-next-controls")
+			.forEach((controls) => {
+				if (
+					controls.querySelector(".fmd-enter-hint") ||
+					controls.classList.contains("fmd-justify-content-stretch") ||
+					rootElem.getAttribute("data-fmd-button-alignment") === "stretch"
+				) {
+					return;
+				}
+				const hint = document.createElement("span");
+				hint.className = "fmd-enter-hint";
+				hint.setAttribute("aria-hidden", "true");
+				hint.innerHTML = "press <strong>Enter ↵</strong>";
+				controls.appendChild(hint);
+			});
+
+		// 5. Upgrade footer up/down arrows to crisp stroke chevrons
+		const prevIcon = instance.container.querySelector(
+			".fmd-footer .fmd-previous-btn .fmd-icon",
+		);
+		if (prevIcon) {
+			prevIcon.outerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="fmd-icon" aria-hidden="true" focusable="false"><polyline points="18 15 12 9 6 15"/></svg>';
+		}
+		const nextIcon = instance.container.querySelector(
+			".fmd-footer .fmd-next-btn .fmd-icon",
+		);
+		if (nextIcon) {
+			nextIcon.outerHTML =
+				'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="fmd-icon" aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"/></svg>';
+		}
+
+		// 6. Enhance non-country <select> boxes into searchable dropdowns
+		instance.container
+			.querySelectorAll(
+				"select.fmd-form-select:not(.fmd-form-countrycode-select)",
+			)
+			.forEach((select) => {
+				if (select.closest(".fmd-ui-dropdown")) {
+					return;
+				}
+				instance.enhanceSelectDropdown(select);
+			});
+
+		// 6b. Enhance <input type="date"> into segmented MM / DD / YYYY inputs
+		instance.container
+			.querySelectorAll('input.fmd-form-datetime-input[type="date"]')
+			.forEach((dateInput) => {
+				if (dateInput.closest(".fmd-ui-date")) {
+					return;
+				}
+				instance.enhanceDateInput(dateInput);
+			});
+
+		// 6c. Apply focal point and brightness vars on per-slide media images & videos
+		instance.container
+			.querySelectorAll(".fmd-slide[data-fmd-media-layout]")
+			.forEach((slideEl) => {
+				const mediaEl = slideEl.querySelector(
+					".fmd-slide-media-img, .fmd-slide-media-video",
+				);
+				if (!mediaEl) {
+					return;
+				}
+				const focal = slideEl.getAttribute("data-fmd-media-focal");
+				const brightness = slideEl.getAttribute("data-fmd-media-brightness");
+				if (focal) {
+					mediaEl.style.setProperty("--fmd-media-focal", focal);
+				}
+				if (brightness) {
+					mediaEl.style.setProperty(
+						"--fmd-media-brightness",
+						String(Number(brightness) / 100),
+					);
+				}
+			});
+
+		// 6d. Choice enhancements (shuffle, Other text input, None exclusive, min/max)
+		initChoiceEnhancements(instance);
+
+		// 6e. Phone country flag picker
+		initPhoneFlagPickers(instance);
+
+		// 6f. Welcome screen time-to-complete estimates
+		initTimeEstimates(instance);
+
+		// 6g. Recalculate initial variables & wire live recalculation on input/change
+		recalculateVariables(instance);
+		if (!instance._varCalcBound) {
+			instance._varCalcBound = true;
+			const recalc = () => recalculateVariables(instance);
+			instance.container.addEventListener("input", recalc);
+			instance.container.addEventListener("change", recalc);
+		}
+
+		// 6h. Automatic drop-off / partial capture
+		initAutoPartialCapture(instance);
+
+		// 7. Initialize all extended field types
+		initExtendedFields(instance);
+	};
+
+	/**
+	 * Wrap a native <input type="date"> in clean segmented
+	 * Month / Day / Year (MM / DD / YYYY) underlined inputs with auto-advance,
+	 * backspace navigation, paste parsing, and full bidirectional sync.
+	 *
+	 * @param {HTMLInputElement} nativeInput
+	 */
+	enhanceDateInput = (nativeInput) => {
+		const wrapper = document.createElement("div");
+		wrapper.className = "fmd-ui-date";
+		wrapper.setAttribute("role", "group");
+
+		const fieldEl = nativeInput.closest(".fmd-form-field");
+		const questionLabel = fieldEl
+			? fieldEl.querySelector(".fmd-form-question")
+			: null;
+		if (questionLabel) {
+			if (!questionLabel.id) {
+				questionLabel.id = `${nativeInput.id || "fmd_date"}-label`;
+			}
+			wrapper.setAttribute("aria-labelledby", questionLabel.id);
+		}
+
+		nativeInput.parentNode.insertBefore(wrapper, nativeInput);
+		wrapper.appendChild(nativeInput);
+		nativeInput.classList.add("fmd-ui-date-native-hidden");
+		nativeInput.setAttribute("tabindex", "-1");
+		nativeInput.setAttribute("aria-hidden", "true");
+
+		const makePart = (cls, labelText, placeholder, maxLen, ariaLabel) => {
+			const group = document.createElement("div");
+			group.className = "fmd-ui-date-group";
+
+			const lbl = document.createElement("span");
+			lbl.className = "fmd-ui-date-label";
+			lbl.textContent = labelText;
+
+			const inp = document.createElement("input");
+			inp.type = "text";
+			inp.inputMode = "numeric";
+			inp.autocomplete = "off";
+			inp.maxLength = maxLen;
+			inp.placeholder = placeholder;
+			inp.className = `fmd-form-control fmd-ui-date-part ${cls}`;
+			inp.setAttribute("aria-label", ariaLabel);
+			if (nativeInput.disabled) {
+				inp.disabled = true;
+			}
+
+			group.appendChild(lbl);
+			group.appendChild(inp);
+			return { group, inp };
+		};
+
+		const makeSep = () => {
+			const sep = document.createElement("span");
+			sep.className = "fmd-ui-date-sep";
+			sep.setAttribute("aria-hidden", "true");
+			sep.textContent = "/";
+			return sep;
+		};
+
+		const month = makePart("fmd-ui-date-month", "Month", "MM", 2, "Month");
+		const day = makePart("fmd-ui-date-day", "Day", "DD", 2, "Day");
+		const year = makePart("fmd-ui-date-year", "Year", "YYYY", 4, "Year");
+
+		wrapper.appendChild(month.group);
+		wrapper.appendChild(makeSep());
+		wrapper.appendChild(day.group);
+		wrapper.appendChild(makeSep());
+		wrapper.appendChild(year.group);
+
+		let syncingFromNative = false;
+
+		const hydrateFromNative = () => {
+			const v = nativeInput.value;
+			if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+				const [y, m, d] = v.split("-");
+				syncingFromNative = true;
+				month.inp.value = m;
+				day.inp.value = d;
+				year.inp.value = y;
+				syncingFromNative = false;
+			}
+		};
+
+		const syncToNative = () => {
+			if (syncingFromNative) {
+				return;
+			}
+			const mStr = month.inp.value.replace(/\D/g, "");
+			const dStr = day.inp.value.replace(/\D/g, "");
+			const yStr = year.inp.value.replace(/\D/g, "");
+			const hasAnyDigits = Boolean(mStr || dStr || yStr);
+
+			let iso = "";
+			if (mStr.length >= 1 && dStr.length >= 1 && yStr.length === 4) {
+				const mNum = Number(mStr);
+				const dNum = Number(dStr);
+				const yNum = Number(yStr);
+				if (
+					mNum >= 1 &&
+					mNum <= 12 &&
+					dNum >= 1 &&
+					dNum <= 31 &&
+					yNum >= 1000
+				) {
+					const check = new Date(Date.UTC(yNum, mNum - 1, dNum));
+					if (
+						check.getUTCFullYear() === yNum &&
+						check.getUTCMonth() === mNum - 1 &&
+						check.getUTCDate() === dNum
+					) {
+						iso = `${String(yNum).padStart(4, "0")}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
+					}
+				}
+			}
+
+			wrapper.dataset.fmdDateInvalid = hasAnyDigits && !iso ? "true" : "false";
+
+			if (nativeInput.value !== iso) {
+				nativeInput.value = iso;
+				nativeInput.dispatchEvent(new Event("input", { bubbles: true }));
+				nativeInput.dispatchEvent(new Event("change", { bubbles: true }));
+			}
+		};
+
+		const tryParsePaste = (text) => {
+			const clean = text.trim();
+			let m, d, y;
+			let match = clean.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+			if (match) {
+				[, y, m, d] = match;
+			} else {
+				match = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+				if (match) {
+					[, m, d, y] = match;
+				}
+			}
+			if (m && d && y) {
+				month.inp.value = String(m).padStart(2, "0").slice(0, 2);
+				day.inp.value = String(d).padStart(2, "0").slice(0, 2);
+				year.inp.value = String(y).slice(0, 4);
+				syncToNative();
+				year.inp.focus();
+				return true;
+			}
+			return false;
+		};
+
+		const wirePart = (cur, prev, next, autoPadThreshold) => {
+			cur.addEventListener("focus", () => {
+				if (cur.value) {
+					cur.select();
+				}
+			});
+
+			cur.addEventListener("input", () => {
+				let digits = cur.value.replace(/\D/g, "").slice(0, cur.maxLength);
+				if (
+					autoPadThreshold &&
+					digits.length === 1 &&
+					Number(digits) >= autoPadThreshold
+				) {
+					digits = `0${digits}`;
+				}
+				cur.value = digits;
+				syncToNative();
+				if (next && digits.length >= cur.maxLength) {
+					next.focus();
+					next.select();
+				}
+			});
+
+			cur.addEventListener("blur", () => {
+				const digits = cur.value.replace(/\D/g, "");
+				if (cur.maxLength === 2 && digits.length === 1 && Number(digits) >= 1) {
+					cur.value = digits.padStart(2, "0");
+					syncToNative();
+				}
+			});
+
+			cur.addEventListener("keydown", (e) => {
+				if ((e.key === "/" || e.key === "-" || e.key === ".") && next) {
+					e.preventDefault();
+					// Only advance when the current segment has digits (prevents skipping Day after auto-pad)
+					if (cur.value.trim() !== "") {
+						if (cur.maxLength === 2 && cur.value.length === 1) {
+							cur.value = cur.value.padStart(2, "0");
+							syncToNative();
+						}
+						next.focus();
+						next.select();
+					}
+				} else if (e.key === "Backspace" && cur.value === "" && prev) {
+					e.preventDefault();
+					prev.focus();
+				} else if (
+					e.key === "ArrowRight" &&
+					next &&
+					cur.selectionStart === cur.value.length
+				) {
+					e.preventDefault();
+					next.focus();
+				} else if (e.key === "ArrowLeft" && prev && cur.selectionStart === 0) {
+					e.preventDefault();
+					prev.focus();
+				}
+			});
+
+			cur.addEventListener("paste", (e) => {
+				const text = (e.clipboardData || window.clipboardData)?.getData("text");
+				if (text && tryParsePaste(text)) {
+					e.preventDefault();
+				}
+			});
+		};
+
+		wirePart(month.inp, null, day.inp, 2);
+		wirePart(day.inp, month.inp, year.inp, 4);
+		wirePart(year.inp, day.inp, null, null);
+
+		nativeInput.addEventListener("focus", () => {
+			if (!month.inp.disabled) {
+				month.inp.focus();
+			}
+		});
+		nativeInput.addEventListener("change", hydrateFromNative);
+
+		hydrateFromNative();
+	};
+
+	/**
+	 * Wrap a native <select> in a searchable dropdown combobox
+	 * while keeping full bidirectional sync with the native <select>.
+	 *
+	 * @param {HTMLSelectElement} select
+	 */
+	enhanceSelectDropdown = (select) => {
+		const instance = this;
+		const wrapper = document.createElement("div");
+		wrapper.className = "fmd-ui-dropdown";
+
+		select.parentNode.insertBefore(wrapper, select);
+		wrapper.appendChild(select);
+		select.classList.add("fmd-ui-dropdown-native-hidden");
+		select.setAttribute("tabindex", "-1");
+
+		const options = Array.from(select.options);
+		const placeholderOpt = options.find((opt) => opt.value === "");
+		const placeholderText = placeholderOpt
+			? placeholderOpt.textContent.trim()
+			: "Type or select an option";
+		const selectableOptions = options.filter((opt) => opt.value !== "");
+
+		const trigger = document.createElement("button");
+		trigger.type = "button";
+		trigger.className = "fmd-ui-dropdown-trigger";
+		trigger.setAttribute("aria-haspopup", "listbox");
+		trigger.setAttribute("aria-expanded", "false");
+		if (select.disabled) {
+			trigger.disabled = true;
+		}
+
+		const triggerLabel = document.createElement("span");
+		triggerLabel.className = "fmd-ui-dropdown-label";
+		trigger.appendChild(triggerLabel);
+		trigger.insertAdjacentHTML(
+			"beforeend",
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="fmd-ui-dropdown-chevron" aria-hidden="true" focusable="false"><polyline points="6 9 12 15 18 9"/></svg>',
+		);
+
+		const listId = `${select.id || "fmd_select"}-listbox`;
+		trigger.setAttribute("aria-controls", listId);
+
+		const panel = document.createElement("div");
+		panel.className = "fmd-ui-dropdown-panel";
+
+		const searchWrap = document.createElement("div");
+		searchWrap.className = "fmd-ui-dropdown-search-wrap";
+		const searchInput = document.createElement("input");
+		searchInput.type = "text";
+		searchInput.className = "fmd-ui-dropdown-search";
+		searchInput.placeholder = placeholderText;
+		searchInput.setAttribute("aria-label", "Filter options");
+		searchInput.setAttribute("aria-controls", listId);
+		searchInput.setAttribute("autocomplete", "off");
+		searchWrap.appendChild(searchInput);
+		searchWrap.insertAdjacentHTML(
+			"beforeend",
+			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="fmd-ui-dropdown-search-icon" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+		);
+		panel.appendChild(searchWrap);
+
+		const list = document.createElement("div");
+		list.className = "fmd-ui-dropdown-list";
+		list.id = listId;
+		list.setAttribute("role", "listbox");
+		panel.appendChild(list);
+
+		wrapper.appendChild(trigger);
+		wrapper.appendChild(panel);
+
+		let highlightedIndex = -1;
+
+		const syncTrigger = () => {
+			const selectedOpt = select.options[select.selectedIndex];
+			if (selectedOpt && selectedOpt.value !== "") {
+				triggerLabel.textContent = selectedOpt.textContent.trim();
+				trigger.classList.remove("fmd-is-placeholder");
+			} else {
+				triggerLabel.textContent = placeholderText;
+				trigger.classList.add("fmd-is-placeholder");
+			}
+		};
+
+		const renderOptions = (filterText) => {
+			const q = (filterText || "").trim().toLowerCase();
+			list.innerHTML = "";
+			const matches = selectableOptions.filter((opt) =>
+				opt.textContent.trim().toLowerCase().includes(q),
+			);
+			highlightedIndex = matches.length > 0 ? 0 : -1;
+			if (matches.length === 0) {
+				const empty = document.createElement("div");
+				empty.className = "fmd-ui-dropdown-empty";
+				empty.textContent = "No matching options";
+				list.appendChild(empty);
+				searchInput.removeAttribute("aria-activedescendant");
+				return;
+			}
+			matches.forEach((opt, idx) => {
+				const item = document.createElement("button");
+				item.type = "button";
+				item.id = `${listId}-opt-${idx}`;
+				item.className = "fmd-ui-dropdown-option";
+				item.setAttribute("role", "option");
+				item.setAttribute("data-value", opt.value);
+				const isSelected = select.value === opt.value;
+				item.setAttribute("aria-selected", isSelected ? "true" : "false");
+				if (isSelected) {
+					item.classList.add("fmd-is-selected");
+				}
+				if (idx === highlightedIndex) {
+					item.classList.add("fmd-is-highlighted");
+					searchInput.setAttribute("aria-activedescendant", item.id);
+				}
+				item.textContent = opt.textContent.trim();
+				item.addEventListener("click", function () {
+					select.value = opt.value;
+					select.dispatchEvent(new Event("input", { bubbles: true }));
+					select.dispatchEvent(new Event("change", { bubbles: true }));
+					syncTrigger();
+					closePanel();
+					trigger.focus();
+				});
+				list.appendChild(item);
+			});
+		};
+
+		const openPanel = () => {
+			if (select.disabled) {
+				return;
+			}
+			instance.closeAllDropdowns();
+			// Flip upward if near bottom of viewport or widget mount
+			const trigRect = trigger.getBoundingClientRect();
+			const boundEl = trigger.closest(".fmd-widget-mount");
+			const bottomLimit = boundEl
+				? boundEl.getBoundingClientRect().bottom
+				: window.innerHeight;
+			const spaceBelow = bottomLimit - trigRect.bottom;
+			const spaceAbove = boundEl
+				? trigRect.top - boundEl.getBoundingClientRect().top
+				: trigRect.top;
+			panel.classList.toggle(
+				"fmd-panel-flip-up",
+				spaceBelow < 240 && spaceAbove > spaceBelow,
+			);
+			wrapper.classList.add("fmd-is-open");
+			trigger.setAttribute("aria-expanded", "true");
+			searchInput.value = "";
+			renderOptions("");
+			setTimeout(function () {
+				searchInput.focus();
+			}, 10);
+		};
+
+		const closePanel = () => {
+			wrapper.classList.remove("fmd-is-open");
+			panel.classList.remove("fmd-panel-flip-up");
+			trigger.setAttribute("aria-expanded", "false");
+		};
+
+		trigger.addEventListener("click", function (e) {
+			e.preventDefault();
+			if (wrapper.classList.contains("fmd-is-open")) {
+				closePanel();
+			} else {
+				openPanel();
+			}
+		});
+
+		searchInput.addEventListener("input", function () {
+			renderOptions(searchInput.value);
+		});
+
+		searchInput.addEventListener("keydown", function (e) {
+			const items = Array.from(
+				list.querySelectorAll(".fmd-ui-dropdown-option"),
+			);
+			if (e.key === "Escape") {
+				e.preventDefault();
+				closePanel();
+				trigger.focus();
+			} else if (e.key === "ArrowDown" && items.length > 0) {
+				e.preventDefault();
+				highlightedIndex = (highlightedIndex + 1) % items.length;
+				items.forEach((it, i) =>
+					it.classList.toggle("fmd-is-highlighted", i === highlightedIndex),
+				);
+				if (items[highlightedIndex].scrollIntoView) {
+					items[highlightedIndex].scrollIntoView({ block: "nearest" });
+				}
+			} else if (e.key === "ArrowUp" && items.length > 0) {
+				e.preventDefault();
+				highlightedIndex = (highlightedIndex - 1 + items.length) % items.length;
+				items.forEach((it, i) =>
+					it.classList.toggle("fmd-is-highlighted", i === highlightedIndex),
+				);
+				if (items[highlightedIndex].scrollIntoView) {
+					items[highlightedIndex].scrollIntoView({ block: "nearest" });
+				}
+			} else if (e.key === "Enter") {
+				e.preventDefault();
+				if (highlightedIndex >= 0 && items[highlightedIndex]) {
+					items[highlightedIndex].click();
+				}
+			}
+		});
+
+		select.addEventListener("change", syncTrigger);
+		select.addEventListener("input", syncTrigger);
+		syncTrigger();
+	};
+
+	/**
+	 * Add keyboard shortcuts (Enter, A-Z choices, 0-9 scales,
+	 * Up/Down arrows), outside-click dropdown dismissal, and smooth wheel
+	 * slide navigation.
+	 */
+	addInteractionListeners = () => {
+		const instance = this;
+		if (instance._interactionListenersAttached) {
+			return;
+		}
+		instance._interactionListenersAttached = true;
+
+		const eventRoot = instance.options.isFullPage
+			? document
+			: instance.container;
+
+		const onDocClick = function (e) {
+			if (!e.target.closest || !e.target.closest(".fmd-ui-dropdown")) {
+				instance.closeAllDropdowns();
+			}
+		};
+		eventRoot.addEventListener("click", onDocClick);
+		instance.registerCleanup(() => {
+			eventRoot.removeEventListener("click", onDocClick);
+		});
+
+		const onUserInputMark = function () {
+			instance._hasUserInput = true;
+		};
+		instance.container.addEventListener("input", onUserInputMark);
+		instance.container.addEventListener("change", onUserInputMark);
+		instance.registerCleanup(() => {
+			instance.container.removeEventListener("input", onUserInputMark);
+			instance.container.removeEventListener("change", onUserInputMark);
+		});
+
+		if (instance.state.settings.page === "single") {
+			return;
+		}
+
+		// Keyboard navigation (with NPS 10 two-digit buffer)
+		let lastDigitKey = "";
+		let lastDigitTime = 0;
+		const onKeyDown = function (e) {
+			if (e.defaultPrevented) {
+				return;
+			}
+			const rootElem = instance.container.querySelector(".fmd-root");
+			if (
+				!rootElem ||
+				rootElem.classList.contains("fmd-during-slide-transition")
+			) {
+				return;
+			}
+			const activeSlide = instance.container.querySelector(".fmd-slide-active");
+			if (!activeSlide || activeSlide.classList.contains("fmd-end-slide")) {
+				return;
+			}
+			if (
+				e.target &&
+				e.target.closest &&
+				e.target.closest(".fmd-ui-dropdown.fmd-is-open")
+			) {
+				return;
+			}
+
+			const tag = e.target && e.target.tagName ? e.target.tagName : "";
+			const inputType =
+				e.target && e.target.getAttribute
+					? (e.target.getAttribute("type") || "").toLowerCase()
+					: "";
+			const isTextTyping =
+				tag === "TEXTAREA" ||
+				(tag === "INPUT" &&
+					inputType !== "radio" &&
+					inputType !== "checkbox" &&
+					inputType !== "file") ||
+				(e.target && e.target.isContentEditable);
+
+			// Cmd/Ctrl+Enter submits from textarea
+			if (tag === "TEXTAREA" && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+				e.preventDefault();
+				const btn = activeSlide.querySelector(".fmd-submit-btn");
+				if (btn && !btn.classList.contains("fmd-btn-processing")) {
+					btn.click();
+				}
+				return;
+			}
+
+			if (isTextTyping) {
+				return;
+			}
+
+			// Enter advances slide (when not on a link, button, or select)
+			if (
+				e.key === "Enter" &&
+				!e.shiftKey &&
+				tag !== "A" &&
+				tag !== "BUTTON" &&
+				tag !== "SELECT"
+			) {
+				e.preventDefault();
+				if (activeSlide.tagName === "FORM") {
+					const btn = activeSlide.querySelector(".fmd-submit-btn");
+					if (btn && !btn.classList.contains("fmd-btn-processing")) {
+						btn.click();
+					}
+				} else {
+					const btn = activeSlide.querySelector(".fmd-next-btn");
+					if (btn && !btn.classList.contains("fmd-btn-processing")) {
+						instance.nextSlide(activeSlide);
+					}
+				}
+				return;
+			}
+
+			// Letter keys A-Z select matching choice on active slide
+			if (
+				!e.metaKey &&
+				!e.ctrlKey &&
+				!e.altKey &&
+				e.key &&
+				e.key.length === 1 &&
+				/^[a-z]$/i.test(e.key)
+			) {
+				const matchingInput = activeSlide.querySelector(
+					`[data-fmd-key="${e.key.toLowerCase()}"]`,
+				);
+				if (matchingInput && !matchingInput.disabled) {
+					e.preventDefault();
+					matchingInput.click();
+					return;
+				}
+			}
+
+			// Number keys 0-9 (and "1" followed by "0" for NPS 10) select rating or opinion scale
+			if (
+				!e.metaKey &&
+				!e.ctrlKey &&
+				!e.altKey &&
+				e.key &&
+				/^[0-9]$/.test(e.key)
+			) {
+				const now = Date.now();
+				let targetVal = e.key;
+				if (
+					e.key === "0" &&
+					lastDigitKey === "1" &&
+					now - lastDigitTime < 500
+				) {
+					const tenInput = activeSlide.querySelector(
+						'.fmd-form-num-check-input[value="10"]',
+					);
+					if (tenInput && !tenInput.disabled) {
+						targetVal = "10";
+					}
+				}
+				lastDigitKey = e.key;
+				lastDigitTime = now;
+				const matchingNum = activeSlide.querySelector(
+					`.fmd-form-num-check-input[value="${targetVal}"]`,
+				);
+				if (matchingNum && !matchingNum.disabled) {
+					e.preventDefault();
+					matchingNum.click();
+					return;
+				}
+			}
+
+			// ArrowUp / ArrowDown navigate slides when not inside interactive controls
+			if (
+				(e.key === "ArrowUp" || e.key === "ArrowDown") &&
+				tag !== "SELECT" &&
+				tag !== "BUTTON" &&
+				tag !== "INPUT"
+			) {
+				if (e.key === "ArrowUp") {
+					const prevBtn = instance.container.querySelector(
+						".fmd-footer .fmd-previous-btn",
+					);
+					if (
+						prevBtn &&
+						!prevBtn.disabled &&
+						!prevBtn.classList.contains("fmd-btn-processing")
+					) {
+						e.preventDefault();
+						instance.prevSlide(activeSlide);
+					}
+				} else if (e.key === "ArrowDown") {
+					const nextBtn = instance.container.querySelector(
+						".fmd-footer .fmd-next-btn",
+					);
+					if (
+						nextBtn &&
+						!nextBtn.disabled &&
+						!nextBtn.classList.contains("fmd-btn-processing")
+					) {
+						e.preventDefault();
+						if (activeSlide.tagName === "FORM") {
+							const submitBtn = activeSlide.querySelector(".fmd-submit-btn");
+							if (submitBtn) {
+								submitBtn.click();
+							}
+						} else {
+							instance.nextSlide(activeSlide);
+						}
+					}
+				}
+			}
+		};
+		eventRoot.addEventListener("keydown", onKeyDown);
+		instance.registerCleanup(() => {
+			eventRoot.removeEventListener("keydown", onKeyDown);
+		});
+
+		// Smooth wheel slide navigation in full-page mode
+		if (instance.options.isFullPage) {
+			let lastWheelTime = 0;
+			let wheelGestureActive = false;
+			let wheelIdleTimer = null;
+			const onWheel = function (e) {
+				const now = Date.now();
+				// Reset macOS Safari trackpad inertia lock once momentum settles
+				if (wheelIdleTimer) {
+					clearTimeout(wheelIdleTimer);
+				}
+				wheelIdleTimer = setTimeout(() => {
+					wheelGestureActive = false;
+				}, 180);
+
+				if (
+					wheelGestureActive ||
+					now - lastWheelTime < 900 ||
+					Math.abs(e.deltaY) < 55
+				) {
+					return;
+				}
+				if (
+					e.target &&
+					e.target.closest &&
+					(e.target.closest(".fmd-ui-dropdown-panel") ||
+						e.target.closest(".fmd-ui-phone-panel") ||
+						e.target.closest(".fmd-widget-dialog") ||
+						e.target.tagName === "TEXTAREA")
+				) {
+					return;
+				}
+				const rootElem = instance.container.querySelector(".fmd-root");
+				if (
+					!rootElem ||
+					rootElem.classList.contains("fmd-during-slide-transition")
+				) {
+					return;
+				}
+				const activeSlide =
+					instance.container.querySelector(".fmd-slide-active");
+				if (!activeSlide || activeSlide.classList.contains("fmd-end-slide")) {
+					return;
+				}
+
+				const docEl = document.documentElement;
+				const atTop = window.scrollY <= 4;
+				const atBottom =
+					window.innerHeight + window.scrollY >= docEl.scrollHeight - 4;
+
+				if (e.deltaY > 0 && atBottom) {
+					const nextBtn = instance.container.querySelector(
+						".fmd-footer .fmd-next-btn",
+					);
+					if (
+						nextBtn &&
+						!nextBtn.disabled &&
+						!nextBtn.classList.contains("fmd-btn-processing")
+					) {
+						lastWheelTime = now;
+						wheelGestureActive = true;
+						if (activeSlide.tagName === "FORM") {
+							const submitBtn = activeSlide.querySelector(".fmd-submit-btn");
+							if (submitBtn) {
+								submitBtn.click();
+							}
+						} else {
+							instance.nextSlide(activeSlide);
+						}
+					}
+				} else if (e.deltaY < 0 && atTop) {
+					const prevBtn = instance.container.querySelector(
+						".fmd-footer .fmd-previous-btn",
+					);
+					if (
+						prevBtn &&
+						!prevBtn.disabled &&
+						!prevBtn.classList.contains("fmd-btn-processing")
+					) {
+						lastWheelTime = now;
+						wheelGestureActive = true;
+						instance.prevSlide(activeSlide);
+					}
+				}
+			};
+			window.addEventListener("wheel", onWheel, { passive: true });
+			instance.registerCleanup(() => {
+				window.removeEventListener("wheel", onWheel);
+				if (wheelIdleTimer) {
+					clearTimeout(wheelIdleTimer);
+				}
+			});
+		}
 	};
 
 	/**
@@ -2951,12 +4259,20 @@ class Formsmd {
 			}
 		}
 
+		// Clean up previous listeners before re-initializing on restart
+		if (!isFirstInit) {
+			instance.runCleanups();
+			instance._interactionListenersAttached = false;
+		}
+		instance._hasUserInput = false;
+
 		// Create and add the stylesheet to the <head>
 		if (isFirstInit) {
 			const stylesheet = document.createElement("style");
 			stylesheet.setAttribute("type", "text/css");
 			stylesheet.innerText = createStyles(instance.state.settings);
 			document.head.appendChild(stylesheet);
+			instance._styleEl = stylesheet;
 		}
 
 		// Add setting if browser is Safari
@@ -3078,6 +4394,7 @@ class Formsmd {
 			// (in the function being called)
 			const bodyTemplateAndSettings = createBodyTemplate(
 				instance.state.settings,
+				instance.options.sanitize,
 			);
 			const bodyTemplate = bodyTemplateAndSettings.template;
 			instance.state.settings = bodyTemplateAndSettings.settings;
@@ -3149,6 +4466,9 @@ class Formsmd {
 				}
 			}
 
+			// Enhance rendered DOM with interactive UI details
+			instance.enhanceInteractiveUI();
+
 			// Hide loader and show content
 			instance.container
 				.querySelector(".fmd-loader-container")
@@ -3180,13 +4500,84 @@ class Formsmd {
 	};
 
 	/**
+	 * Register a cleanup callback invoked on re-init or destroy().
+	 *
+	 * @param {Function} fn
+	 */
+	registerCleanup = (fn) => {
+		if (!this._cleanupFns) {
+			this._cleanupFns = [];
+		}
+		if (typeof fn === "function") {
+			this._cleanupFns.push(fn);
+		}
+	};
+
+	/**
+	 * Execute and clear all registered cleanup callbacks.
+	 */
+	runCleanups = () => {
+		const instance = this;
+		stopExtendedMediaStreams(instance);
+		if (Array.isArray(instance._cleanupFns)) {
+			instance._cleanupFns.forEach((fn) => {
+				try {
+					fn();
+				} catch {
+					// Ignore cleanup errors
+				}
+			});
+			instance._cleanupFns = [];
+		}
+		// Revoke any object URLs created for file upload previews
+		if (instance.container && instance.container.querySelectorAll) {
+			instance.container
+				.querySelectorAll(".fmd-form-file-exists")
+				.forEach((el) => {
+					if (el._objectUrl) {
+						try {
+							URL.revokeObjectURL(el._objectUrl);
+						} catch {
+							// Ignore
+						}
+						el._objectUrl = null;
+					}
+				});
+		}
+	};
+
+	/**
+	 * Tear down this Formsmd instance cleanly (removes injected <style>,
+	 * window/document listeners, and active media streams).
+	 */
+	destroy = () => {
+		const instance = this;
+		instance.runCleanups();
+		instance._interactionListenersAttached = false;
+		if (instance._styleEl && instance._styleEl.parentNode) {
+			instance._styleEl.parentNode.removeChild(instance._styleEl);
+			instance._styleEl = null;
+		}
+	};
+
+	/**
 	 * Initialize for the first time.
 	 */
 	init = () => {
 		const instance = this;
 
+		if (
+			applyFormGating(instance, () => {
+				instance._init(true);
+			})
+		) {
+			return;
+		}
 		instance._init(true);
 	};
 }
 
+const FormsmdWidget = createFormsmdWidgetAPI(Formsmd);
+
 exports.Formsmd = Formsmd;
+exports.FormsmdWidget = FormsmdWidget;

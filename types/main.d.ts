@@ -426,6 +426,13 @@ export class Formsmd {
 	 */
 	choiceFieldOnInput: (e: InputEvent) => void;
 	/**
+	 * Trigger selection blink and auto-advance on single-question
+	 * radio choice slides.
+	 *
+	 * @param {HTMLInputElement} inputElem
+	 */
+	maybeAutoAdvanceChoice: (inputElem: HTMLInputElement) => void;
+	/**
 	 * Handle the inputs of number choice form fields: update value in the
 	 * state, save value in local storage, remove errors and re-render the bind
 	 * <div> and <span> elements.
@@ -602,16 +609,18 @@ export class Formsmd {
 		fromInit: boolean,
 	) => void;
 	/**
-	 * Fade out active slide and fade in next slide. The timeouts make sure that
-	 * the animations work properly.
+	 * Close any open custom dropdown menus.
+	 */
+	closeAllDropdowns: () => void;
+	/**
+	 * Simultaneous cross-slide transition to the next slide.
 	 *
 	 * @param {HTMLElement} activeSlide
 	 * @param {HTMLElement} nextSlide
 	 */
 	fadeInNextSlide: (activeSlide: HTMLElement, nextSlide: HTMLElement) => void;
 	/**
-	 * Fade out active slide and fade in previous slide. The timeouts make sure
-	 * that the animations work properly.
+	 * Simultaneous cross-slide transition to the previous slide.
 	 *
 	 * @param {HTMLElement} activeSlide
 	 * @param {HTMLElement} prevSlide
@@ -668,6 +677,40 @@ export class Formsmd {
 	 */
 	addEventListeners: (container: HTMLElement, fromInit: boolean) => void;
 	/**
+	 * Sync a choice field's checked inputs into state.formData, localStorage, and live bindings.
+	 *
+	 * @param {HTMLElement} field
+	 */
+	syncChoiceFieldState: (field: HTMLElement) => void;
+	/**
+	 * Enhance rendered DOM with interactive UI details:
+	 * question numbers, letter key badges (A, B, C...), Enter hints,
+	 * thin footer chevrons, novalidate inline errors, and searchable dropdowns.
+	 */
+	enhanceInteractiveUI: () => void;
+	/**
+	 * Wrap a native <input type="date"> in clean segmented
+	 * Month / Day / Year (MM / DD / YYYY) underlined inputs with auto-advance,
+	 * backspace navigation, paste parsing, and full bidirectional sync.
+	 *
+	 * @param {HTMLInputElement} nativeInput
+	 */
+	enhanceDateInput: (nativeInput: HTMLInputElement) => void;
+	/**
+	 * Wrap a native <select> in a searchable dropdown combobox
+	 * while keeping full bidirectional sync with the native <select>.
+	 *
+	 * @param {HTMLSelectElement} select
+	 */
+	enhanceSelectDropdown: (select: HTMLSelectElement) => void;
+	/**
+	 * Add keyboard shortcuts (Enter, A-Z choices, 0-9 scales,
+	 * Up/Down arrows), outside-click dropdown dismissal, and smooth wheel
+	 * slide navigation.
+	 */
+	addInteractionListeners: () => void;
+	_interactionListenersAttached: boolean;
+	/**
 	 * Load the Google reCAPTCHA v3 script asynchronously.
 	 */
 	loadRecaptchaScript: () => void;
@@ -679,8 +722,71 @@ export class Formsmd {
 	 */
 	_init: (isFirstInit: boolean) => void;
 	template: string;
+	_hasUserInput: boolean;
+	/**
+	 * Register a cleanup callback invoked on re-init or destroy().
+	 *
+	 * @param {Function} fn
+	 */
+	registerCleanup: (fn: Function) => void;
+	_cleanupFns: any[];
+	/**
+	 * Execute and clear all registered cleanup callbacks.
+	 */
+	runCleanups: () => void;
+	/**
+	 * Tear down this Formsmd instance cleanly (removes injected <style>,
+	 * window/document listeners, and active media streams).
+	 */
+	destroy: () => void;
 	/**
 	 * Initialize for the first time.
 	 */
 	init: () => void;
 }
+export const FormsmdWidget: {
+	popup: (
+		template: any,
+		options: any,
+	) => {
+		open: Function;
+		close: Function;
+		toggle: Function;
+		destroy: Function;
+		element: HTMLElement;
+		instance: any;
+	};
+	slider: (
+		template: any,
+		options: any,
+	) => {
+		open: Function;
+		close: Function;
+		toggle: Function;
+		destroy: Function;
+		element: HTMLElement;
+		instance: any;
+	};
+	sidetab: (
+		template: any,
+		options: any,
+	) => {
+		open: Function;
+		close: Function;
+		toggle: Function;
+		destroy: Function;
+		element: HTMLElement;
+		instance: any;
+	};
+	popover: (
+		template: any,
+		options: any,
+	) => {
+		open: Function;
+		close: Function;
+		toggle: Function;
+		destroy: Function;
+		element: HTMLElement;
+		instance: any;
+	};
+};

@@ -10,7 +10,8 @@ jest.mock("dompurify", () => {
 	}));
 });
 
-jest.mock("highlight.js/lib/common", () => ({
+jest.mock("highlight.js/lib/core", () => ({
+	registerLanguage: jest.fn(),
 	highlightAll: jest.fn(),
 	highlightElement: jest.fn(),
 }));
@@ -148,15 +149,15 @@ describe("Formsmd", () => {
 			slideControls: "",
 			startSlide: 0,
 			themeDark: {
-				accent: "rgb(138, 180, 248)",
+				accent: "rgb(243, 243, 243)",
 				accentForeground: "rgb(0, 0, 0)",
 				backgroundColor: "rgb(20, 20, 20)",
 				color: "rgb(240, 240, 240)",
 			},
 			themeLight: {
-				accent: "rgb(30, 55, 153)",
+				accent: "rgb(0, 0, 0)",
 				accentForeground: "rgb(255, 255, 255)",
-				backgroundColor: "rgb(255, 255, 255)",
+				backgroundColor: "rgb(243, 243, 243)",
 				color: "rgb(0, 0, 0)",
 			},
 		};
@@ -1539,25 +1540,24 @@ describe("Formsmd", () => {
 
 			formsmd.fadeInNextSlide(activeSlide, nextSlide);
 
-			// First step of animation
-			expect(activeSlide.classList.contains("fmd-fade-out-to-top")).toBe(true);
-
-			// Run first timeout
-			jest.advanceTimersByTime(200);
-
+			// Simultaneous cross-slide starts immediately
 			expect(activeSlide.classList.contains("fmd-slide-active")).toBe(false);
+			expect(activeSlide.classList.contains("fmd-slide-exiting")).toBe(true);
+			expect(activeSlide.classList.contains("fmd-fade-out-to-top")).toBe(true);
 			expect(nextSlide.classList.contains("fmd-slide-active")).toBe(true);
 			expect(nextSlide.classList.contains("fmd-fade-in-from-bottom")).toBe(
 				true,
 			);
 
-			// Run second timeout
+			// After transition duration, transient classes clean up
 			jest.advanceTimersByTime(200);
 
+			expect(activeSlide.classList.contains("fmd-slide-exiting")).toBe(false);
+			expect(activeSlide.classList.contains("fmd-fade-out-to-top")).toBe(false);
 			expect(nextSlide.classList.contains("fmd-fade-in-from-bottom")).toBe(
 				false,
 			);
-			expect(activeSlide.classList.contains("fmd-fade-out-to-top")).toBe(false);
+			expect(nextSlide.classList.contains("fmd-slide-active")).toBe(true);
 
 			// Clean up
 			getSlideTransitionDurationSpy.mockRestore();
@@ -1587,25 +1587,24 @@ describe("Formsmd", () => {
 
 			formsmd.fadeInPrevSlide(activeSlide, prevSlide);
 
-			// First step of animation
+			// Simultaneous cross-slide starts immediately
+			expect(activeSlide.classList.contains("fmd-slide-active")).toBe(false);
+			expect(activeSlide.classList.contains("fmd-slide-exiting")).toBe(true);
 			expect(activeSlide.classList.contains("fmd-fade-out-to-bottom")).toBe(
 				true,
 			);
-
-			// Run first timeout
-			jest.advanceTimersByTime(200);
-
-			expect(activeSlide.classList.contains("fmd-slide-active")).toBe(false);
 			expect(prevSlide.classList.contains("fmd-slide-active")).toBe(true);
 			expect(prevSlide.classList.contains("fmd-fade-in-from-top")).toBe(true);
 
-			// Run second timeout
+			// After transition duration, transient classes clean up
 			jest.advanceTimersByTime(200);
 
-			expect(prevSlide.classList.contains("fmd-fade-in-from-top")).toBe(false);
+			expect(activeSlide.classList.contains("fmd-slide-exiting")).toBe(false);
 			expect(activeSlide.classList.contains("fmd-fade-out-to-bottom")).toBe(
 				false,
 			);
+			expect(prevSlide.classList.contains("fmd-fade-in-from-top")).toBe(false);
+			expect(prevSlide.classList.contains("fmd-slide-active")).toBe(true);
 
 			// Clean up
 			getSlideTransitionDurationSpy.mockRestore();
