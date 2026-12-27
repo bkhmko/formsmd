@@ -17,8 +17,9 @@ export function parseDivs(
 };
 /**
  * Given a template string, parse the bind <span> elements, and return the
- * template. The parsed bind <span> elements are defined within "{$ ... $}",
- * with only one variable being supported inside each "{$ ... $}".
+ * template. Supports optional fallback text when the bound value is empty:
+ *   `{$ name $}`
+ *   `{$ name | there $}` or `{$ name || there $}` or `{$ name ?? there $}`
  *
  * @param {string} template
  * @returns {string} template with parsed bind <span> elements

@@ -448,19 +448,67 @@ const translations = {
 	},
 };
 
+const RTL_LANGUAGES = new Set(["ar", "he", "fa", "ur"]);
+
+const LANGUAGE_LABELS = {
+	ar: "العربية",
+	bn: "বাংলা",
+	de: "Deutsch",
+	en: "English",
+	es: "Español",
+	fr: "Français",
+	hi: "हिन्दी",
+	it: "Italiano",
+	ja: "日本語",
+	ko: "한국어",
+	nl: "Nederlands",
+	pl: "Polski",
+	pt: "Português",
+	ru: "Русский",
+	tr: "Türkçe",
+	zh: "中文",
+};
+
 /**
- * Given a localization setting and key, get the correct translation string.
+ * Given a localization setting and key, get the correct translation string,
+ * optionally applying per-form message overrides.
  *
  * @param {string} localization
  * @param {string} key
+ * @param {Object.<string, string>} [overrides]
  * @returns {string}
  */
-function getTranslation(localization, key) {
+function getTranslation(localization, key, overrides) {
+	if (overrides && typeof overrides[key] === "string") {
+		return overrides[key];
+	}
 	if (translations[localization] === undefined) {
 		localization = "en";
 	}
 	return translations[localization][key] || "";
 }
 
+/**
+ * Return the list of built-in language codes.
+ *
+ * @returns {Array.<string>}
+ */
+function getAvailableLanguages() {
+	return Object.keys(translations);
+}
+
+/**
+ * Return whether a language code is right-to-left.
+ *
+ * @param {string} code
+ * @returns {boolean}
+ */
+function isRtlLanguage(code) {
+	return RTL_LANGUAGES.has(String(code || "").toLowerCase());
+}
+
 exports.translations = translations;
+exports.LANGUAGE_LABELS = LANGUAGE_LABELS;
 exports.getTranslation = getTranslation;
+exports.getAvailableLanguages = getAvailableLanguages;
+exports.isRtlLanguage = isRtlLanguage;

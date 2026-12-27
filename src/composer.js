@@ -1252,6 +1252,12 @@ class Composer {
 		if (params.value !== undefined) {
 			templateChunks.push(`\t${formDelimiter}value = ${params.value}`);
 		}
+		if (params.format !== undefined) {
+			templateChunks.push(`\t${formDelimiter}format = ${params.format}`);
+		}
+		if (params.calendar) {
+			templateChunks.push(`\t${formDelimiter}calendar`);
+		}
 
 		// Close the input and add the attributes (if applicable)
 		templateChunks.push(")");
@@ -1387,6 +1393,15 @@ class Composer {
 			templateChunks.push(
 				`\t${formDelimiter}currentfile = ${params.currentFile}`,
 			);
+		}
+		if (params.multiple) {
+			templateChunks.push(`\t${formDelimiter}multiple`);
+		}
+		if (params.maxFiles !== undefined) {
+			templateChunks.push(`\t${formDelimiter}maxfiles = ${params.maxFiles}`);
+		}
+		if (params.accept !== undefined) {
+			templateChunks.push(`\t${formDelimiter}accept = ${params.accept}`);
 		}
 
 		// Close the input and add the attributes (if applicable)
@@ -1722,6 +1737,12 @@ class Composer {
 		if (params.checkoutUrl !== undefined) {
 			extra.push(`\t${d}checkouturl = ${params.checkoutUrl}`);
 		}
+		if (params.stripeKey !== undefined) {
+			extra.push(`\t${d}stripekey = ${params.stripeKey}`);
+		}
+		if (params.intentUrl !== undefined) {
+			extra.push(`\t${d}intenturl = ${params.intentUrl}`);
+		}
 		return this._composeField(name, "PaymentInput", params, extra);
 	};
 
@@ -1755,6 +1776,15 @@ class Composer {
 		}
 		if (params.slots !== undefined) {
 			extra.push(`\t${d}slots = ${params.slots.join(", ")}`);
+		}
+		if (params.provider !== undefined) {
+			extra.push(`\t${d}provider = ${params.provider}`);
+		}
+		if (params.slotsUrl !== undefined) {
+			extra.push(`\t${d}slotsurl = ${params.slotsUrl}`);
+		}
+		if (params.bookUrl !== undefined) {
+			extra.push(`\t${d}bookurl = ${params.bookUrl}`);
 		}
 		return this._composeField(name, "SchedulingInput", params, extra);
 	};
@@ -1973,12 +2003,52 @@ class Composer {
 		if (params.buttonText !== undefined) {
 			templateChunks.push(`@@ button-text = ${params.buttonText}`);
 		}
+		if (params.group !== undefined) {
+			templateChunks.push(`@@ group = ${params.group}`);
+		}
+		if (params.groupTitle !== undefined) {
+			templateChunks.push(`@@ group-title = ${params.groupTitle}`);
+		}
+		if (params.autoAdvance !== undefined) {
+			templateChunks.push(
+				`@@ auto-advance = ${params.autoAdvance === true || params.autoAdvance === "on" ? "on" : "off"}`,
+			);
+		}
 		instance._pushSlideMediaParams(params, templateChunks);
 
 		// Create the result, add it to the template and return
 		const result = `\n${templateChunks.join("\n")}\n`;
 		instance.template += result;
 		return result;
+	};
+
+	/**
+	 * Create a Question Group whose child slides are sub-numbered (e.g. `2a`, `2b`, `2c`).
+	 * Pass a callback that receives `(slideParams) => ...` or invokes `composer.slide(...)`
+	 * using the returned `groupSlide(extraParams)` helper.
+	 *
+	 * @param {string} groupId
+	 * @param {string} groupTitle
+	 * @param {Function} builderFn
+	 */
+	questionGroup = (groupId, groupTitle, builderFn) => {
+		const instance = this;
+		let isFirst = true;
+		const groupSlide = (extraParams) => {
+			const params = {
+				...(extraParams || {}),
+				group: groupId,
+			};
+			if (isFirst && groupTitle) {
+				params.groupTitle = groupTitle;
+			}
+			isFirst = false;
+			return instance.slide(params);
+		};
+		if (typeof builderFn === "function") {
+			builderFn(groupSlide);
+		}
+		return groupSlide;
 	};
 
 	/**
@@ -2079,6 +2149,17 @@ class Composer {
 		}
 		if (params.jumpCondition !== undefined) {
 			templateChunks.push(`@@ when = ${params.jumpCondition}`);
+		}
+		if (params.share !== undefined) {
+			const shareVal = Array.isArray(params.share)
+				? params.share.join(",")
+				: params.share === true
+					? "copy,twitter,linkedin,email"
+					: String(params.share);
+			templateChunks.push(`@@ share = ${shareVal}`);
+		}
+		if (params.downloadSummary) {
+			templateChunks.push("@@ download-summary = true");
 		}
 		instance._pushSlideMediaParams(params, templateChunks);
 

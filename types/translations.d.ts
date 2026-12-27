@@ -414,11 +414,59 @@ export namespace translations {
 		"try-again-btn": string;
 	};
 }
+export namespace LANGUAGE_LABELS {
+	let ar_1: string;
+	export { ar_1 as ar };
+	let bn_1: string;
+	export { bn_1 as bn };
+	let de_1: string;
+	export { de_1 as de };
+	let en_1: string;
+	export { en_1 as en };
+	let es_1: string;
+	export { es_1 as es };
+	let fr_1: string;
+	export { fr_1 as fr };
+	export let hi: string;
+	export let it: string;
+	let ja_1: string;
+	export { ja_1 as ja };
+	export let ko: string;
+	export let nl: string;
+	export let pl: string;
+	let pt_1: string;
+	export { pt_1 as pt };
+	export let ru: string;
+	export let tr: string;
+	let zh_1: string;
+	export { zh_1 as zh };
+}
 /**
- * Given a localization setting and key, get the correct translation string.
+ * Given a localization setting and key, get the correct translation string,
+ * optionally applying per-form message overrides.
  *
  * @param {string} localization
  * @param {string} key
+ * @param {Object.<string, string>} [overrides]
  * @returns {string}
  */
-export function getTranslation(localization: string, key: string): string;
+export function getTranslation(
+	localization: string,
+	key: string,
+	overrides?: {
+		[x: string]: string;
+	},
+): string;
+/**
+ * Return the list of built-in language codes.
+ *
+ * @returns {Array.<string>}
+ */
+export function getAvailableLanguages(): Array<string>;
+/**
+ * Return whether a language code is right-to-left.
+ *
+ * @param {string} code
+ * @returns {boolean}
+ */
+export function isRtlLanguage(code: string): boolean;

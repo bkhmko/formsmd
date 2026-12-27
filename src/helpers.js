@@ -614,3 +614,82 @@ function renderNunjucksTemplate(nunjucksMod, templateStr, context, cacheable) {
 }
 
 exports.renderNunjucksTemplate = renderNunjucksTemplate;
+
+/**
+ * Parse a date format string like "MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD",
+ * or "DD.MM.YYYY" into segment order and separator. Defaults to MM/DD/YYYY.
+ *
+ * @param {string} [formatStr]
+ * @returns {{order: Array.<"M"|"D"|"Y">, sep: string, format: string}}
+ */
+function parseDateFormat(formatStr) {
+	const raw = String(formatStr || "MM/DD/YYYY").trim();
+	const match = raw.match(/^(MM|DD|YYYY)([/.-])(MM|DD|YYYY)\2(MM|DD|YYYY)$/i);
+	if (match) {
+		const parts = [
+			match[1].toUpperCase(),
+			match[3].toUpperCase(),
+			match[4].toUpperCase(),
+		];
+		const unique = new Set(parts);
+		if (unique.size === 3) {
+			const sep = match[2];
+			const map = { MM: "M", DD: "D", YYYY: "Y" };
+			return {
+				order: parts.map((p) => map[p]),
+				sep,
+				format: parts.join(sep),
+			};
+		}
+	}
+	return { order: ["M", "D", "Y"], sep: "/", format: "MM/DD/YYYY" };
+}
+
+exports.parseDateFormat = parseDateFormat;
+
+/**
+ * Interpolate `{{ field }}` / `{{ field ?? fallback }}` placeholders inside a
+ * redirect URL using URL-encoded values from `data`, and validate the final
+ * URL scheme via `isSafeUrl`.
+ *
+ * @param {string} rawUrl
+ * @param {Object} data
+ * @returns {string}
+ */
+function interpolateRedirectUrl(rawUrl, data) {
+	if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+		return "";
+	}
+	const ctx = data && typeof data === "object" ? data : {};
+	const blocked = new Set(["__proto__", "constructor", "prototype"]);
+	const interpolated = rawUrl.replace(
+		/\{\{\s*([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*(?:\?\?|\|\|)\s*(.*?))?\s*\}\}/g,
+		(match, key, fallback) => {
+			if (blocked.has(key)) {
+				return "";
+			}
+			const val = Object.prototype.hasOwnProperty.call(ctx, key)
+				? ctx[key]
+				: undefined;
+			const isEmpty =
+				val === undefined ||
+				val === null ||
+				val === "" ||
+				(Array.isArray(val) && val.length === 0);
+			if (isEmpty) {
+				return fallback !== undefined
+					? encodeURIComponent(fallback.trim())
+					: "";
+			}
+			const strVal = Array.isArray(val)
+				? val.join(",")
+				: typeof val === "object"
+					? JSON.stringify(val)
+					: String(val);
+			return encodeURIComponent(strVal);
+		},
+	);
+	return isSafeUrl(interpolated) ? interpolated : "";
+}
+
+exports.interpolateRedirectUrl = interpolateRedirectUrl;

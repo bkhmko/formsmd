@@ -84,3 +84,25 @@ export function renderNunjucksTemplate(
 	context: any,
 	cacheable?: boolean,
 ): string;
+/**
+ * Parse a date format string like "MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD",
+ * or "DD.MM.YYYY" into segment order and separator. Defaults to MM/DD/YYYY.
+ *
+ * @param {string} [formatStr]
+ * @returns {{order: Array.<"M"|"D"|"Y">, sep: string, format: string}}
+ */
+export function parseDateFormat(formatStr?: string): {
+	order: Array<"M" | "D" | "Y">;
+	sep: string;
+	format: string;
+};
+/**
+ * Interpolate `{{ field }}` / `{{ field ?? fallback }}` placeholders inside a
+ * redirect URL using URL-encoded values from `data`, and validate the final
+ * URL scheme via `isSafeUrl`.
+ *
+ * @param {string} rawUrl
+ * @param {Object} data
+ * @returns {string}
+ */
+export function interpolateRedirectUrl(rawUrl: string, data: any): string;

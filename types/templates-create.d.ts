@@ -16,6 +16,7 @@ export const madeInLoaderTemplate: '\n<div class="fmd-backdrop"></div>\n\n<div c
 export function createBodyTemplate(
 	settings: any,
 	windowAndSanitize: any,
+	messageOverrides: any,
 ): {
 	template: string;
 	settings: any;
@@ -35,6 +36,7 @@ export function createContentTemplate(
 	settings: any,
 	data: any,
 	windowAndSanitize: boolean,
+	messageOverrides: any,
 ): {
 	template: string;
 	bindDivTemplates: any;

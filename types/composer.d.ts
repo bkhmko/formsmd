@@ -3765,6 +3765,20 @@ export class Composer {
 		imageBrightness?: number;
 	}) => string;
 	/**
+	 * Create a Question Group whose child slides are sub-numbered (e.g. `2a`, `2b`, `2c`).
+	 * Pass a callback that receives `(slideParams) => ...` or invokes `composer.slide(...)`
+	 * using the returned `groupSlide(extraParams)` helper.
+	 *
+	 * @param {string} groupId
+	 * @param {string} groupTitle
+	 * @param {Function} builderFn
+	 */
+	questionGroup: (
+		groupId: string,
+		groupTitle: string,
+		builderFn: Function,
+	) => (extraParams: any) => string;
+	/**
 	 * Start slide params.
 	 *
 	 * @typedef {Object} StartSlideParamsType

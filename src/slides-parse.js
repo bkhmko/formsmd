@@ -92,6 +92,9 @@ const slideTemplate = `
 	{% if post %}data-fmd-post{% endif %}
 	{% if calcsAttr %}data-fmd-calcs="{{ calcsAttr }}"{% endif %}
 	{% if timeEstimate %}data-fmd-time-estimate="{{ timeEstimate }}"{% endif %}
+	{% if group %}data-fmd-group="{{ group }}"{% endif %}
+	{% if groupTitle %}data-fmd-group-title="{{ groupTitle }}"{% endif %}
+	{% if autoAdvance %}data-fmd-auto-advance="{{ autoAdvance }}"{% endif %}
 	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
 	{% if media and media.videoSrc %}
@@ -141,6 +144,9 @@ const slideTemplate = `
 	{% if disablePrevBtn %}data-fmd-disable-prev-btn{% endif %}
 	{% if calcsAttr %}data-fmd-calcs="{{ calcsAttr }}"{% endif %}
 	{% if timeEstimate %}data-fmd-time-estimate="{{ timeEstimate }}"{% endif %}
+	{% if group %}data-fmd-group="{{ group }}"{% endif %}
+	{% if groupTitle %}data-fmd-group-title="{{ groupTitle }}"{% endif %}
+	{% if autoAdvance %}data-fmd-auto-advance="{{ autoAdvance }}"{% endif %}
 	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
 	{% if media and media.videoSrc %}
@@ -185,6 +191,8 @@ const endSlideTemplate = `
 	class="fmd-slide fmd-end-slide"
 	{% if jump %}data-fmd-jump="{{ jump }}"{% endif %}
 	{% if redirect %}data-fmd-redirect="{{ redirect }}"{% endif %}
+	{% if share %}data-fmd-share="{{ share }}"{% endif %}
+	{% if downloadSummary %}data-fmd-download-summary="true"{% endif %}
 	{% if media and (media.src or media.videoSrc) %}data-fmd-media-layout="{{ media.layout }}"{% if media.focalPoint %} data-fmd-media-focal="{{ media.focalPoint }}"{% endif %}{% if media.brightness %} data-fmd-media-brightness="{{ media.brightness }}"{% endif %}{% endif %}
 >
 	{% if media and media.videoSrc %}
@@ -247,6 +255,11 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 	let slideType = "body";
 	const calcs = [];
 	let timeEstimate = "";
+	let group = "";
+	let groupTitle = "";
+	let autoAdvance = "";
+	let share = "";
+	let downloadSummary = false;
 	const media = {
 		src: "",
 		videoRaw: "",
@@ -298,8 +311,21 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 			// End slides that redirect to a link are defined using the line
 			// "-> END -> <link to redirect to>"
 			else if (line.match(/^end\s*->(.*)\s*$/i)) {
-				const rawRedirect = line.slice(3).trim().slice(2).trim();
-				redirect = isSafeUrl(rawRedirect) ? escapeAttr(rawRedirect) : "";
+				let rawRedirect = line.slice(3).trim().slice(2).trim();
+				// Restore any bind spans inside redirect URLs back into {{ field }} placeholders
+				rawRedirect = rawRedirect.replace(
+					/<span\s+data-fmd-bind-([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s+data-fmd-fallback="([^"]*)")?[^>]*>.*?<\/span>/g,
+					(m, varName, fb) =>
+						fb ? `{{${varName} ?? ${fb}}}` : `{{${varName}}}`,
+				);
+				if (isSafeUrl(rawRedirect)) {
+					const escapedRedirect = escapeAttr(rawRedirect);
+					redirect = /\{\{.*?\}\}/.test(rawRedirect)
+						? `{% raw %}${escapedRedirect}{% endraw %}`
+						: escapedRedirect;
+				} else {
+					redirect = "";
+				}
 				slideType = "end";
 			}
 			// Otherwise, set jump condition
@@ -396,6 +422,24 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				timeEstimate = escapeAttr(value);
 			} else if (key === "button-text" && value) {
 				slideBtnText = escapeAttr(value);
+			} else if (key === "group" && value) {
+				group = escapeAttr(value);
+			} else if (key === "group-title" && value) {
+				groupTitle = escapeAttr(value);
+			} else if (key === "auto-advance" && value) {
+				const norm = value.toLowerCase();
+				if (
+					norm === "on" ||
+					norm === "off" ||
+					norm === "true" ||
+					norm === "false"
+				) {
+					autoAdvance = norm === "on" || norm === "true" ? "on" : "off";
+				}
+			} else if (key === "share" && value) {
+				share = escapeAttr(value);
+			} else if (key === "download-summary") {
+				downloadSummary = value !== "false";
 			}
 		}
 		// Otherwise, add the raw line to the content
@@ -444,6 +488,9 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				slideBtnText: "",
 				calcsAttr: calcsAttr,
 				timeEstimate: timeEstimate,
+				group: group,
+				groupTitle: groupTitle,
+				autoAdvance: autoAdvance,
 				media: hasMedia ? media : null,
 				translations: {
 					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
@@ -473,6 +520,9 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				slideBtnText: slideBtnText,
 				calcsAttr: calcsAttr,
 				timeEstimate: timeEstimate,
+				group: group,
+				groupTitle: groupTitle,
+				autoAdvance: autoAdvance,
 				media: hasMedia ? media : null,
 				translations: {
 					formSubmitBtn: getTranslation(localization, "form-submit-btn"),
@@ -491,6 +541,8 @@ function parseSlide(template, isForm, isFirstSlide, btnSettings, localization) {
 				content: `\n<markdown>\n\n${content.join("\n").trim()}\n\n</markdown>\n`,
 				jump: jump,
 				redirect: redirect,
+				share: share,
+				downloadSummary: downloadSummary,
 				media: hasMedia ? media : null,
 				btnSettings: btnSettings,
 				translations: {

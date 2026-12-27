@@ -85,16 +85,31 @@ function parseDivs(template, cssPrefix) {
 
 /**
  * Given a template string, parse the bind <span> elements, and return the
- * template. The parsed bind <span> elements are defined within "{$ ... $}",
- * with only one variable being supported inside each "{$ ... $}".
+ * template. Supports optional fallback text when the bound value is empty:
+ *   `{$ name $}`
+ *   `{$ name | there $}` or `{$ name || there $}` or `{$ name ?? there $}`
  *
  * @param {string} template
  * @returns {string} template with parsed bind <span> elements
  */
 function parseBindSpans(template) {
 	return template.replace(
-		/\{\$\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\$\}/g,
-		"<span data-fmd-bind-$1>{{ $1 }}</span>",
+		/\{\$\s*([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*(?:\|\||\?\?|\|)\s*(.*?))?\s*\$\}/g,
+		(match, name, fallback) => {
+			if (fallback !== undefined && fallback !== "") {
+				const attrEscaped = fallback
+					.replace(/&/g, "&amp;")
+					.replace(/"/g, "&quot;")
+					.replace(/</g, "&lt;")
+					.replace(/>/g, "&gt;");
+				const njEscaped = fallback
+					.replace(/\\/g, "\\\\")
+					.replace(/"/g, '\\"')
+					.replace(/\n/g, " ");
+				return `<span data-fmd-bind-${name} data-fmd-fallback="${attrEscaped}">{{ ${name} or "${njEscaped}" }}</span>`;
+			}
+			return `<span data-fmd-bind-${name}>{{ ${name} }}</span>`;
+		},
 	);
 }
 

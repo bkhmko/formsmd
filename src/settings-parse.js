@@ -277,6 +277,10 @@ function parseSettings(template) {
 		"accent-foreground-alt-scheme": {
 			accepted: "valid color (name, hex code, or RGB)",
 		},
+		"auto-advance": {
+			pattern: /^(on|off|true|false)$/,
+			accepted: "on || off || true || false",
+		},
 		"autofocus": {
 			pattern: /^all-slides$/,
 			accepted: "all-slides",
@@ -344,6 +348,10 @@ function parseSettings(template) {
 			accepted:
 				"Markdown link, example: [Sign Up](https://example.com/sign-up/)",
 		},
+		"date-format": {
+			pattern: /^(MM|DD|YYYY)[/.-](MM|DD|YYYY)[/.-](MM|DD|YYYY)$/i,
+			accepted: "MM/DD/YYYY || DD/MM/YYYY || YYYY/MM/DD (with /, -, or .)",
+		},
 		"dir": {
 			pattern: /^(ltr|rtl)$/,
 			accepted: "ltr (default) || rtl",
@@ -404,6 +412,10 @@ function parseSettings(template) {
 			pattern: /^anchored$/,
 			accepted: "anchored",
 		},
+		"hidden-fields": {
+			pattern: /^.*$/,
+			accepted: "comma-separated hidden field names",
+		},
 		"id": {
 			pattern: /^[a-zA-Z][\w:.-]*$/,
 			accepted: "valid HTML id",
@@ -411,6 +423,10 @@ function parseSettings(template) {
 		"label-style": {
 			pattern: /^classic$/,
 			accepted: "classic",
+		},
+		"language-switcher": {
+			pattern: /^.*$/,
+			accepted: "comma-separated language codes (e.g. en, es, fr)",
 		},
 		"localization": {
 			pattern: /^.*$/,

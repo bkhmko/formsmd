@@ -12,7 +12,7 @@ const {
 } = require("./helpers");
 const { renderer } = require("./marked-renderer");
 const { parseSlides } = require("./slides-parse");
-const { getTranslation } = require("./translations");
+const { getTranslation, LANGUAGE_LABELS } = require("./translations");
 const createDOMPurify = require("dompurify");
 const { marked } = require("marked");
 var nunjucks = require("nunjucks");
@@ -203,6 +203,13 @@ const bodyTemplate = `
 {% if settings["footer-render"] %}
 <div class="fmd-footer">
 	<div class="fmd-footer-inner">
+		{% if settings["language-switcher-options"] and settings["language-switcher-options"].length > 1 %}
+		<select class="fmd-lang-switcher fmd-btn fmd-btn-control" aria-label="Language">
+			{% for lang in settings["language-switcher-options"] %}
+			<option value="{{ lang.code }}"{% if lang.code == settings.localization %} selected{% endif %}>{{ lang.label }}</option>
+			{% endfor %}
+		</select>
+		{% endif %}
 		{% if settings["color-scheme-toggle"] == "show" %}
 		<button type="button" class="fmd-toggle-color-scheme-btn fmd-btn fmd-btn-accent fmd-btn-control fmd-btn-control-square fmd-d-flex fmd-align-items-center fmd-justify-content-center" aria-label="{{ translations.toggleColorSchemeBtn }}">
 			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="fmd-icon" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" clip-rule="evenodd" /></svg>
@@ -236,7 +243,7 @@ const bodyTemplate = `
  * @returns {{template: string, settings: Object}} the template and the
  * updated settings
  */
-function createBodyTemplate(settings, windowAndSanitize) {
+function createBodyTemplate(settings, windowAndSanitize, messageOverrides) {
 	marked.use({
 		renderer: renderer,
 		markedSettings: {
@@ -295,12 +302,34 @@ function createBodyTemplate(settings, windowAndSanitize) {
 		settings.header !== "hide" &&
 		(settings.brand !== undefined || settings.cta !== undefined);
 
+	// Parse language switcher options if configured
+	if (
+		!settings["language-switcher-options"] &&
+		typeof settings["language-switcher"] === "string" &&
+		settings["language-switcher"].trim()
+	) {
+		const codes = settings["language-switcher"]
+			.split(",")
+			.map((c) => c.trim().toLowerCase())
+			.filter(Boolean);
+		if (codes.length > 1) {
+			settings["language-switcher-options"] = codes.map((code) => ({
+				code,
+				label: LANGUAGE_LABELS[code] || code.toUpperCase(),
+			}));
+		}
+	}
+
 	// Set the condition for rendering the footer
 	settings["footer-render"] =
 		settings.footer !== "hide" &&
 		(settings["color-scheme-toggle"] === "show" ||
 			(settings["slide-controls"] !== "hide" && settings.page !== "single") ||
-			settings["formsmd-branding"] === "show");
+			settings["formsmd-branding"] === "show" ||
+			Boolean(
+				settings["language-switcher-options"] &&
+					settings["language-switcher-options"].length > 1,
+			));
 
 	// Render the template using cached Nunjucks template
 	const localization = settings.localization;
@@ -310,14 +339,27 @@ function createBodyTemplate(settings, windowAndSanitize) {
 		{
 			settings: settings,
 			translations: {
-				loading: getTranslation(localization, "loading"),
-				madeInBtn: getTranslation(localization, "made-in-btn"),
-				madeInLoader: getTranslation(localization, "made-in-loader"),
-				nextBtn: getTranslation(localization, "next-btn"),
-				previousBtn: getTranslation(localization, "previous-btn"),
+				loading: getTranslation(localization, "loading", messageOverrides),
+				madeInBtn: getTranslation(
+					localization,
+					"made-in-btn",
+					messageOverrides,
+				),
+				madeInLoader: getTranslation(
+					localization,
+					"made-in-loader",
+					messageOverrides,
+				),
+				nextBtn: getTranslation(localization, "next-btn", messageOverrides),
+				previousBtn: getTranslation(
+					localization,
+					"previous-btn",
+					messageOverrides,
+				),
 				toggleColorSchemeBtn: getTranslation(
 					localization,
 					"toggle-color-scheme-btn",
+					messageOverrides,
 				),
 			},
 		},
@@ -340,7 +382,13 @@ function createBodyTemplate(settings, windowAndSanitize) {
  * @returns {{template: string, bindDivTemplates: Object}} template and bind
  * <div> templates
  */
-function createContentTemplate(template, settings, data, windowAndSanitize) {
+function createContentTemplate(
+	template,
+	settings,
+	data,
+	windowAndSanitize,
+	messageOverrides,
+) {
 	// Parse <div> elements
 	const parsedTemplateWithDivs = parseDivs(template, settings["css-prefix"]);
 	template = parsedTemplateWithDivs.template;
@@ -359,7 +407,9 @@ function createContentTemplate(template, settings, data, windowAndSanitize) {
 				submitBtnText:
 					settings["submit-button-text"] !== undefined
 						? settings["submit-button-text"]
-						: "",
+						: messageOverrides && messageOverrides["form-submit-btn"]
+							? messageOverrides["form-submit-btn"]
+							: "",
 			},
 			settings.localization,
 			settings["slide-delimiter"],
